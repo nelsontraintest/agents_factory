@@ -1,42 +1,46 @@
 ---
 name: new-agent
-description: Scaffold a new runnable agent folder under agents/<agent_id>/ with agent.yaml and tools.py for the Simple Agent Factory. Use when the user asks to create, scaffold, or build a new agent in this workspace.
+description: Scaffold a new runnable agent folder under agents/<agent_id>/ with agent.yaml, tools.py, evals.yaml, and a starter test for the Simple Agent Factory. Use when the user asks to create, scaffold, or build a new agent in this workspace.
 ---
 
 # Scaffold a New Agent
 
-Create a self-contained agent folder that the Playground auto-discovers immediately.
+Generate the agent with the scaffolder script, then shape it to the brief. Never write the
+starter files by hand.
 
 ## Workflow
 
-1. **Check for a brief**: If `agents/<agent_id>/project_brief.md` exists, read it first. Otherwise confirm the agent's `agent_id` (`snake_case`), purpose, and initial tools.
-2. **Create `agents/<agent_id>/agent.yaml`** with every required field:
+1. **Read the brief.** If `agents/<agent_id>/project_brief.md` exists, read it first.
+   Otherwise confirm the `agent_id` (`snake_case`), its purpose, and its first tools.
+2. **Scaffold** from the project root:
 
-```yaml
-# Configuration for <Agent Display Name>.
+   ```bash
+   .venv/bin/python scripts/new_agent.py <agent_id> --name "<Display Name>" \
+       --description "<One sentence for the Playground list.>"
+   ```
 
-name: "<Agent Display Name>"
-description: "<One-sentence summary shown in the Playground sidebar.>"
-model: "gemma4:latest"          # Local Ollama model (leave empty to use settings.yaml default)
-builtin_tools: [memory]         # Shared tools to switch on; [] for none. memory adds remember_user_fact and recall_user_facts
+   It creates `agents/<agent_id>/{__init__.py, agent.yaml, tools.py, evals.yaml}` and
+   `tests/test_<agent_id>_tools.py` from `static/templates/new_agent/`. It never
+   overwrites a file: existing ones are reported as `skipped`, so rerunning is safe.
+   It works even when `project_brief.md` already exists in the folder.
+3. **Check the starter runs** before changing it:
 
-system_prompt: |
-  You are <role>.
-  - Always call your tools for real data—never make up results.
-  - Keep answers concise and helpful.
+   ```bash
+   .venv/bin/python -m pytest tests/test_<agent_id>_tools.py
+   ```
 
-example_prompts:
-  - "<Example prompt 1>"
-  - "<Example prompt 2>"
-  - "<Example prompt 3>"
-```
-
-3. **Create `agents/<agent_id>/tools.py`**:
-   - Write plain Python functions with explicit type hints (`str`, `int`, `float`, `bool`) and clear one-line docstrings (`ToolRegistry` turns these into Ollama tool schemas automatically).
-   - Return plain JSON-serializable dicts. Optionally include a `"card"` key (`{"title": ..., "subtitle": ..., "fields": {...}}`) to render a rich card in the Playground.
-   - Store any runtime data inside `output/` (never hardcode user home paths).
-   - Export all tools at the bottom in `TOOLS = [func_one, func_two]`.
-4. **Verify**:
-   - Run `python -m pytest` to confirm existing tests still pass.
-   - Add a quick unit test in `tests/` for any non-trivial tool logic.
-   - Tell the user to click **Reload** in the Playground (`http://127.0.0.1:8000`) to test the new agent right away.
+4. **Shape it to the brief:**
+   - `agent.yaml`: write the `system_prompt` (which tool to call when, never invent
+     data), set `builtin_tools` (`memory`, `python_sandbox`, or `[]`), and the
+     `example_prompts`. Leave `model: ""` to use `ollama.default_model`.
+   - `tools.py`: replace `count_words` and `add_session_note` with the real tools,
+     following the **add-tool** skill (type hints, docstring, `{"error": ...}` on bad
+     input, optional `card` with `fields` and `table`, `tool_context` for session state
+     and artifacts). Keep every tool in `TOOLS = [...]`.
+   - `tests/test_<agent_id>_tools.py`: test the real tools.
+   - `evals.yaml`: replace the example cases with 2-3 read-only cases for the real
+     tools, and list data-writing tools in `blocked_tools` (see the **eval-agent** skill).
+5. **Verify:**
+   - `.venv/bin/python -m pytest` passes.
+   - `.venv/bin/python scripts/eval_agent.py <agent_id>` passes against local Ollama.
+   - Tell the user to click **Reload** in the Playground to chat with the new agent.

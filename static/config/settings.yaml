@@ -35,3 +35,12 @@ sandbox:                          # python_sandbox builtin: convenience isolatio
 
 evals:
   reports_folder: "output/evals"  # JSON reports from scripts/eval_agent.py, one per agent run
+
+scaffold:
+  templates_folder: "static/templates/new_agent"  # Templates rendered by scripts/new_agent.py
+  files:                          # Template file -> new file, relative to project root
+    "__init__.py.tmpl": "agents/$agent_id/__init__.py"
+    "agent.yaml.tmpl": "agents/$agent_id/agent.yaml"
+    "tools.py.tmpl": "agents/$agent_id/tools.py"
+    "evals.yaml.tmpl": "agents/$agent_id/evals.yaml"
+    "test_tools.py.tmpl": "tests/test_${agent_id}_tools.py"

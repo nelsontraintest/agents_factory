@@ -1,0 +1,37 @@
+"""Unit tests for the $name agent's tools."""
+
+from pathlib import Path
+
+from agents.$agent_id.tools import add_session_note, count_words
+from app.artifact_store import ArtifactStore
+from app.models import ToolContext
+
+
+def test_count_words_counts_and_ranks_words() -> None:
+    """count_words returns totals and a card table led by the most common word."""
+    result = count_words("The cat saw the other cat. The end!")
+
+    assert result["word_count"] == 8
+    assert result["unique_words"] == 5
+    assert result["card"]["table"]["rows"][:2] == [["the", 3], ["cat", 2]]
+
+
+def test_count_words_rejects_empty_text() -> None:
+    """Blank text returns an error instead of a zero count."""
+    assert "error" in count_words("   ")
+
+
+def test_add_session_note_keeps_notes_in_session_state(tmp_path: Path) -> None:
+    """Notes pile up in the session state across calls in the same chat."""
+    context = ToolContext(
+        agent_id="$agent_id",
+        session_id="test-session",
+        state={},
+        artifacts=ArtifactStore(tmp_path, "/artifacts"),
+    )
+
+    add_session_note("Buy milk", context)
+    result = add_session_note("Call the bank", context)
+
+    assert result["note_count"] == 2
+    assert context.state == {"notes": ["Buy milk", "Call the bank"]}
