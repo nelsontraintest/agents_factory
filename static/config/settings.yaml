@@ -1,0 +1,25 @@
+# Settings for the Simple Agent Factory. Change values here, not in Python code.
+
+app:
+  name: "KODAKLAB Agent Factory"  # Display title shown in logs and the Playground UI
+  log_level: "INFO"               # Logging verbosity: DEBUG, INFO, WARNING, or ERROR
+
+server:
+  host: "127.0.0.1"               # Local host address for the Playground web server
+  port: 8000                      # Local port for the Playground (http://127.0.0.1:8000)
+  playground_file: "static/playground.html"  # Single-file web UI, relative to project root
+
+ollama:
+  base_url: "http://127.0.0.1:11434"  # Local Ollama server URL
+  default_model: "gemma4:latest"      # Fallback Ollama model if an agent omits one
+  timeout_seconds: 120                # Max seconds to wait for a local model reply
+
+agent:
+  agents_folder: "agents"         # Folder where each agent lives in its own subfolder
+  agent_config_name: "agent.yaml" # Required config filename inside each agent folder
+  tools_file_name: "tools.py"     # Optional Python file holding tool functions
+  max_tool_steps: 6               # Safety limit on tool-call loops per user message
+  max_history_messages: 20        # Max recent chat messages sent back to the model
+
+storage:
+  database_file: "output/factory.db"  # SQLite file for sessions and memory (auto-created)
