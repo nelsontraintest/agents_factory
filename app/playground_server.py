@@ -6,17 +6,21 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from app.models import AgentSpec, FactoryServices
 from app.tool_registry import ToolRegistry
+
+# Session IDs become artifact folder names, so allow only safe characters.
+SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]+$"
 
 
 class ChatRequest(BaseModel):
     """JSON body sent by the Playground when the user sends a message."""
 
     agent_id: str
-    session_id: str
+    session_id: str = Field(pattern=SESSION_ID_PATTERN)
     message: str
     model: str | None = None
 
@@ -34,19 +38,25 @@ class PlaygroundServer:
         self,
         app_name: str,
         playground_file: Path,
-        history_limit: int,
         services: FactoryServices,
     ) -> None:
         """Create the FastAPI app and attach all Playground routes."""
         self._app_name = app_name
         self._playground_file = playground_file
-        self._history_limit = history_limit
         self._loader = services.loader
         self._runner = services.runner
         self._memory_store = services.memory_store
         self._ollama_client = services.ollama_client
+        self._artifact_store = services.artifact_store
         self.api = FastAPI(title=app_name)
         self._register_routes()
+
+        # Serve files that tools saved, e.g. /artifacts/<agent>/<session>/<file>.
+        self.api.mount(
+            self._artifact_store.url_prefix,
+            StaticFiles(directory=self._artifact_store.root_folder),
+            name="artifacts",
+        )
 
     def _register_routes(self) -> None:
         """Attach the HTML page and JSON API endpoints to FastAPI."""
@@ -61,7 +71,7 @@ class PlaygroundServer:
         )
         self.api.add_api_route(
             "/api/sessions/{agent_id}/{session_id}",
-            self._get_session_messages,
+            self._get_session,
             methods=["GET"],
         )
         self.api.add_api_route(
@@ -102,7 +112,7 @@ class PlaygroundServer:
             return {"online": False, "models": [], "error": str(error)}
 
     def _chat(self, request: ChatRequest) -> dict[str, Any]:
-        """Run one turn for the selected agent and return reply, traces, and cards."""
+        """Run one turn and return reply, traces, cards, state, and artifacts."""
         try:
             agent = self._loader.load_one(request.agent_id)
             turn = self._runner.run_turn(
@@ -122,20 +132,26 @@ class PlaygroundServer:
             "model_used": turn.model_used,
             "traces": [asdict(trace) for trace in turn.traces],
             "cards": turn.cards,
+            **self._session_extras(request.agent_id, request.session_id),
         }
 
     def _list_sessions(self, agent_id: str) -> dict[str, Any]:
         """Return saved conversation sessions for one agent."""
         return {"sessions": self._memory_store.list_sessions(agent_id)}
 
-    def _get_session_messages(self, agent_id: str, session_id: str) -> dict[str, Any]:
-        """Return recent messages in a saved session."""
-        messages = self._memory_store.get_recent_messages(
-            agent_id,
-            session_id,
-            limit=self._history_limit,
-        )
-        return {"messages": messages}
+    def _get_session(self, agent_id: str, session_id: str) -> dict[str, Any]:
+        """Return a session's transcript with traces and cards, state, and artifacts."""
+        return {
+            "messages": self._memory_store.get_transcript(agent_id, session_id),
+            **self._session_extras(agent_id, session_id),
+        }
+
+    def _session_extras(self, agent_id: str, session_id: str) -> dict[str, Any]:
+        """Return the session's saved state and its artifact files."""
+        return {
+            "state": self._memory_store.get_state(agent_id, session_id),
+            "artifacts": self._artifact_store.list_files(agent_id, session_id),
+        }
 
     def _list_memories(self, agent_id: str) -> dict[str, Any]:
         """Return all remembered user facts for one agent."""
@@ -149,33 +165,19 @@ class PlaygroundServer:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
     def _delete_memory(self, memory_id: int) -> dict[str, bool]:
-        """Delete one saved memory fact by ID."""
+        """Delete one saved memory by ID."""
         deleted = self._memory_store.delete_memory(memory_id)
         return {"deleted": deleted}
 
     def _serialize_agent(self, agent: AgentSpec) -> dict[str, Any]:
         """Convert an AgentSpec into JSON-friendly metadata for the Playground UI."""
-        registry = ToolRegistry(agent.tools)
-        tool_summaries = registry.list_summaries()
-        if agent.memory_enabled:
-            tool_summaries.append(
-                {
-                    "name": "remember_user_fact",
-                    "description": "Save a durable fact about the user across sessions.",
-                }
-            )
-            tool_summaries.append(
-                {
-                    "name": "recall_user_facts",
-                    "description": "Recall saved facts about the user.",
-                }
-            )
+        # agent.tools includes the builtin tools the loader added.
         return {
             "agent_id": agent.agent_id,
             "name": agent.name,
             "description": agent.description,
             "model": agent.model,
-            "memory_enabled": agent.memory_enabled,
+            "builtin_tools": agent.builtin_tools,
             "example_prompts": agent.example_prompts,
-            "tools": tool_summaries,
+            "tools": ToolRegistry(agent.tools).list_summaries(),
         }

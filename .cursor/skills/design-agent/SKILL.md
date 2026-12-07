@@ -12,7 +12,7 @@ Turn a rough idea into a crisp `agents/<agent_id>/project_brief.md` before writi
 1. **Clarify the scope in 4 short questions** (skip any the user already answered):
    - What narrow job should this agent do?
    - What 1–3 tools should it have (local calculation, local file/SQLite data, or free public API)?
-   - Should cross-session user memory be enabled (`memory_enabled: true/false`)?
+   - Should cross-session user memory be on (`builtin_tools: [memory]`, or `[]` for off)?
    - What are 3 example user prompts that prove it works?
 2. **Pick a clean folder ID** in `snake_case` (for example `recipe_helper`, `study_coach`).
 3. **Write `agents/<agent_id>/project_brief.md`** using the template below.
@@ -32,7 +32,7 @@ Turn a rough idea into a crisp `agents/<agent_id>/project_brief.md` before writi
 
 ## Storage & Memory
 - Local data (if any): `<output/<agent_id>_data.json or SQLite table>`
-- Cross-session memory (`memory_enabled`): `true` / `false` (what to remember)
+- Cross-session memory (`builtin_tools: [memory]`): on / off (what to remember)
 
 ## Example Prompts
 - "<Prompt 1>"

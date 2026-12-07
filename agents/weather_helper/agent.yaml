@@ -3,7 +3,7 @@
 name: "Weather & Travel Helper"
 description: "Checks real live weather via Open-Meteo, saves local travel notes, and remembers your preferences across sessions."
 model: "gemma4:latest"          # Any local Ollama model that supports tools
-memory_enabled: true            # Enables remember_user_fact & recall_user_facts tools
+builtin_tools: [memory]         # Adds remember_user_fact & recall_user_facts tools
 
 system_prompt: |
   You are a concise, friendly Weather and Travel Helper.

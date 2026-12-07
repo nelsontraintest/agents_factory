@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+from app.builtin_tools import BuiltinTools
 from app.config_loader import load_yaml_file
 from app.models import AgentSpec
 
@@ -18,12 +19,14 @@ class AgentLoader:
         agent_config_name: str,
         tools_file_name: str,
         default_model: str,
+        builtin_tools: BuiltinTools,
     ) -> None:
         """Store folder and filename settings used to discover agents."""
         self._agents_folder = agents_folder
         self._agent_config_name = agent_config_name
         self._tools_file_name = tools_file_name
         self._default_model = default_model
+        self._builtin_tools = builtin_tools
 
         # Agent tools are imported as packages, so the agents folder's parent
         # must be on the import path.
@@ -57,10 +60,21 @@ class AgentLoader:
         return self._load_folder(folder, config_file)
 
     def _load_folder(self, folder: Path, config_file: Path) -> AgentSpec:
-        """Parse one agent's YAML config and import its tools module."""
+        """Parse one agent's YAML config and collect its own plus builtin tools."""
         raw = load_yaml_file(config_file)
         tools_file = folder / self._tools_file_name
         tools = self._load_tools(folder.name) if tools_file.exists() else []
+
+        # Add the shared builtin tools the agent switched on, failing on bad names.
+        builtin_names = raw.get("builtin_tools") or []
+        if not isinstance(builtin_names, list):
+            raise ValueError(
+                f"builtin_tools in {config_file} must be a list, e.g. [memory]."
+            )
+        try:
+            tools = tools + self._builtin_tools.build(builtin_names)
+        except ValueError as error:
+            raise ValueError(f"{config_file}: {error}") from error
 
         # Use the agent's chosen model, or fall back to settings.yaml default_model.
         model_name = str(raw.get("model") or self._default_model).strip()
@@ -70,7 +84,7 @@ class AgentLoader:
             description=str(raw["description"]),
             model=model_name,
             system_prompt=str(raw["system_prompt"]),
-            memory_enabled=bool(raw["memory_enabled"]),
+            builtin_tools=builtin_names,
             example_prompts=list(raw.get("example_prompts", [])),
             folder=folder,
             tools=tools,
@@ -82,8 +96,9 @@ class AgentLoader:
         module_name = f"{package_name}.{Path(self._tools_file_name).stem}"
 
         # Step 1: Forget this agent's cached modules so Reload picks up edited code.
+        submodule_prefix = f"{package_name}."
         for loaded_name in list(sys.modules):
-            if loaded_name == package_name or loaded_name.startswith(f"{package_name}."):
+            if loaded_name == package_name or loaded_name.startswith(submodule_prefix):
                 del sys.modules[loaded_name]
 
         # Step 2: Import as a package module so tools.py can import its siblings.

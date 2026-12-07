@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from app.artifact_store import ArtifactStore
+
 
 @dataclass
 class AgentSpec:
@@ -14,10 +16,24 @@ class AgentSpec:
     description: str
     model: str
     system_prompt: str
-    memory_enabled: bool
+    builtin_tools: list[str]
     example_prompts: list[str]
     folder: Path
     tools: list[Callable[..., Any]] = field(default_factory=list)
+
+
+@dataclass
+class ToolContext:
+    """Per-turn handle a tool can request by declaring a `tool_context` parameter."""
+
+    agent_id: str
+    session_id: str
+    state: dict[str, Any]
+    artifacts: ArtifactStore
+
+    def save_artifact(self, filename: str, data: bytes | str) -> dict[str, Any]:
+        """Save a file for this session and return its filename, url, and size_bytes."""
+        return self.artifacts.save(self.agent_id, self.session_id, filename, data)
 
 
 @dataclass
@@ -50,3 +66,4 @@ class FactoryServices:
     runner: Any
     memory_store: Any
     ollama_client: Any
+    artifact_store: Any

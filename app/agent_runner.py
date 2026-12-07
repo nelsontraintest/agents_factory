@@ -1,11 +1,14 @@
 """Run the core agent loop: call Ollama, execute tools, record traces, save memory."""
 
+from dataclasses import asdict
 import json
 import logging
 from typing import Any
 
+from app.artifact_store import ArtifactStore
+from app.builtin_tools import MEMORY_BUILTIN
 from app.memory_store import MemoryStore
-from app.models import AgentSpec, ToolCallTrace, TurnResult
+from app.models import AgentSpec, ToolCallTrace, ToolContext, TurnResult
 from app.ollama_client import OllamaClient
 from app.tool_registry import ToolRegistry
 
@@ -19,12 +22,14 @@ class AgentRunner:
         self,
         ollama_client: OllamaClient,
         memory_store: MemoryStore,
+        artifact_store: ArtifactStore,
         max_tool_steps: int,
         max_history_messages: int,
     ) -> None:
-        """Store the shared LLM client, memory store, and loop safety limits."""
+        """Store the shared LLM client, stores, and loop safety limits."""
         self._ollama_client = ollama_client
         self._memory_store = memory_store
+        self._artifact_store = artifact_store
         self._max_tool_steps = max_tool_steps
         self._max_history_messages = max_history_messages
 
@@ -39,27 +44,38 @@ class AgentRunner:
         if not user_message.strip():
             raise ValueError("User message cannot be empty.")
 
-        # Step 1: Build the tool registry (agent tools + optional built-in memory tools).
-        registry = self._build_registry(agent)
-        tool_schemas = registry.build_ollama_schemas()
+        # Step 1: Load the session state so tools can read and update it this turn.
+        context = ToolContext(
+            agent_id=agent.agent_id,
+            session_id=session_id,
+            state=self._memory_store.get_state(agent.agent_id, session_id),
+            artifacts=self._artifact_store,
+        )
         model_name = model_override or agent.model
 
         # Step 2: Assemble system prompt (with saved memories) + recent session history.
         messages = self._build_messages(agent, session_id, user_message)
 
         # Step 3: Loop between the LLM and tools until we get a final text answer.
-        reply_text, traces, cards = self._run_tool_loop(
+        reply_text, traces = self._run_tool_loop(
             model_name=model_name,
             messages=messages,
-            registry=registry,
-            tool_schemas=tool_schemas,
+            registry=ToolRegistry(agent.tools),
+            context=context,
         )
+        cards = self._collect_cards(traces)
 
-        # Step 4: Save the user turn and final reply so the session persists.
+        # Step 4: Save the turn, the traces and cards behind the reply, and the state.
         self._memory_store.add_message(agent.agent_id, session_id, "user", user_message)
         self._memory_store.add_message(
-            agent.agent_id, session_id, "assistant", reply_text
+            agent.agent_id,
+            session_id,
+            "assistant",
+            reply_text,
+            traces=[asdict(trace) for trace in traces],
+            cards=cards,
         )
+        self._memory_store.save_state(agent.agent_id, session_id, context.state)
 
         return TurnResult(
             session_id=session_id,
@@ -68,26 +84,6 @@ class AgentRunner:
             cards=cards,
             model_used=model_name,
         )
-
-    def _build_registry(self, agent: AgentSpec) -> ToolRegistry:
-        """Register the agent's custom tools and attach memory tools if enabled."""
-        registry = ToolRegistry(agent.tools)
-        if not agent.memory_enabled:
-            return registry
-
-        # Expose explicit memory tools so cross-session saves appear in Traces.
-        def remember_user_fact(fact: str) -> dict[str, str]:
-            """Save a durable fact or preference about the user for future chats."""
-            return self._memory_store.add_memory(agent.agent_id, fact)
-
-        def recall_user_facts() -> list[str]:
-            """Return all previously remembered facts about the user."""
-            items = self._memory_store.list_memories(agent.agent_id)
-            return [str(item["fact"]) for item in items]
-
-        registry.register(remember_user_fact)
-        registry.register(recall_user_facts)
-        return registry
 
     def _build_messages(
         self,
@@ -99,7 +95,7 @@ class AgentRunner:
         system_text = agent.system_prompt.strip()
 
         # Inject saved cross-session memories into the system prompt automatically.
-        if agent.memory_enabled:
+        if MEMORY_BUILTIN in agent.builtin_tools:
             memories = self._memory_store.list_memories(agent.agent_id)
             if memories:
                 facts = "\n".join(f"- {item['fact']}" for item in memories)
@@ -123,11 +119,11 @@ class AgentRunner:
         model_name: str,
         messages: list[dict[str, Any]],
         registry: ToolRegistry,
-        tool_schemas: list[dict[str, Any]],
-    ) -> tuple[str, list[ToolCallTrace], list[dict[str, Any]]]:
+        context: ToolContext,
+    ) -> tuple[str, list[ToolCallTrace]]:
         """Call Ollama repeatedly while it requests tools, up to max_tool_steps."""
+        tool_schemas = registry.build_ollama_schemas()
         traces: list[ToolCallTrace] = []
-        cards: list[dict[str, Any]] = []
 
         for step in range(self._max_tool_steps):
             assistant_msg = self._ollama_client.chat(
@@ -141,33 +137,34 @@ class AgentRunner:
             # If the model did not request any tools, this is the final reply.
             if not tool_calls:
                 reply = str(assistant_msg.get("content", "")).strip()
-                return reply, traces, cards
+                return reply, traces
 
             LOGGER.info("Step %d: model requested %d tool(s)", step + 1, len(tool_calls))
-            self._handle_tool_calls(tool_calls, registry, messages, traces, cards)
+            traces.extend(
+                self._handle_tool_calls(tool_calls, registry, messages, context)
+            )
 
         # Safety fallback if the model kept calling tools past the step limit.
         fallback = "I hit my tool-step limit before finishing. Please try a simpler ask."
-        return fallback, traces, cards
+        return fallback, traces
 
     def _handle_tool_calls(
         self,
         tool_calls: list[dict[str, Any]],
         registry: ToolRegistry,
         messages: list[dict[str, Any]],
-        traces: list[ToolCallTrace],
-        cards: list[dict[str, Any]],
-    ) -> None:
-        """Execute each requested tool call, save its trace, and feed result to LLM."""
+        context: ToolContext,
+    ) -> list[ToolCallTrace]:
+        """Run each requested tool, feed its result to the LLM, and return traces."""
+        traces: list[ToolCallTrace] = []
         for call in tool_calls:
             function_info = call.get("function", {})
             tool_name = str(function_info.get("name", ""))
             raw_args = function_info.get("arguments", {})
             arguments = self._parse_arguments(raw_args)
 
-            trace = registry.execute(tool_name, arguments)
+            trace = registry.execute(tool_name, arguments, context)
             traces.append(trace)
-            self._extract_cards(trace.result, cards)
 
             # Append the tool output as a JSON string so Ollama can read it next turn.
             messages.append(
@@ -177,6 +174,7 @@ class AgentRunner:
                     "content": json.dumps(trace.result, default=str),
                 }
             )
+        return traces
 
     def _parse_arguments(self, raw_args: Any) -> dict[str, Any]:
         """Normalize tool arguments whether Ollama returns a dict or JSON string."""
@@ -190,13 +188,15 @@ class AgentRunner:
                 return {}
         return {}
 
-    def _extract_cards(self, result: Any, cards: list[dict[str, Any]]) -> None:
-        """Pull optional UI card dicts from a tool result for rich Playground display."""
-        if not isinstance(result, dict):
-            return
-        if isinstance(result.get("card"), dict):
-            cards.append(result["card"])
-        if isinstance(result.get("cards"), list):
-            for item in result["cards"]:
+    def _collect_cards(self, traces: list[ToolCallTrace]) -> list[dict[str, Any]]:
+        """Pull optional UI card dicts from tool results for rich Playground display."""
+        cards: list[dict[str, Any]] = []
+        for trace in traces:
+            if not isinstance(trace.result, dict):
+                continue
+            if isinstance(trace.result.get("card"), dict):
+                cards.append(trace.result["card"])
+            for item in trace.result.get("cards") or []:
                 if isinstance(item, dict):
                     cards.append(item)
+        return cards

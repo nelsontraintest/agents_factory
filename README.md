@@ -66,8 +66,8 @@ python -m pytest
 ## Where Settings Live
 - Global factory settings (Ollama URL, default model, port, limits, DB path):
   `static/config/settings.yaml`
-- Per-agent settings (name, model, system prompt, memory toggle, example prompts):
-  `agents/<agent_name>/agent.yaml`
+- Per-agent settings (name, model, system prompt, `builtin_tools` such as `[memory]`,
+  example prompts): `agents/<agent_name>/agent.yaml`
 - Banyan playlist / chunk / search settings:
   `agents/banyan_research/config.yaml`
 
@@ -80,6 +80,9 @@ Ask Cursor:
 Then click **Reload** in the Playground—your new agent appears immediately!
 
 ## Where Runtime Data Is Saved
-- Chat sessions + cross-session memory: `output/factory.db`
+- Chat sessions (with traces and cards), session state, and cross-session memory:
+  `output/factory.db`
+- Files tools save per session: `output/artifacts/<agent>/<session>/`, served at
+  `/artifacts/...`
 - Banyan Tree transcripts library: `output/banyan_tree.db`
 - Agent-specific files (e.g. weather notes): `output/*.json`

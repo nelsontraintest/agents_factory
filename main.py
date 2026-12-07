@@ -9,6 +9,8 @@ import uvicorn
 
 from app.agent_loader import AgentLoader
 from app.agent_runner import AgentRunner
+from app.artifact_store import ArtifactStore
+from app.builtin_tools import BuiltinTools
 from app.config_loader import PROJECT_ROOT, load_config
 from app.memory_store import MemoryStore
 from app.models import FactoryServices
@@ -21,6 +23,10 @@ def build_server(config: dict) -> PlaygroundServer:
     memory_store = MemoryStore(
         database_file=PROJECT_ROOT / config["storage"]["database_file"],
     )
+    artifact_store = ArtifactStore(
+        root_folder=PROJECT_ROOT / config["storage"]["artifacts_folder"],
+        url_prefix=config["storage"]["artifacts_url"],
+    )
     ollama_client = OllamaClient(
         base_url=config["ollama"]["base_url"],
         timeout_seconds=config["ollama"]["timeout_seconds"],
@@ -30,10 +36,12 @@ def build_server(config: dict) -> PlaygroundServer:
         agent_config_name=config["agent"]["agent_config_name"],
         tools_file_name=config["agent"]["tools_file_name"],
         default_model=config["ollama"]["default_model"],
+        builtin_tools=BuiltinTools(memory_store=memory_store),
     )
     runner = AgentRunner(
         ollama_client=ollama_client,
         memory_store=memory_store,
+        artifact_store=artifact_store,
         max_tool_steps=config["agent"]["max_tool_steps"],
         max_history_messages=config["agent"]["max_history_messages"],
     )
@@ -42,11 +50,11 @@ def build_server(config: dict) -> PlaygroundServer:
         runner=runner,
         memory_store=memory_store,
         ollama_client=ollama_client,
+        artifact_store=artifact_store,
     )
     return PlaygroundServer(
         app_name=config["app"]["name"],
         playground_file=PROJECT_ROOT / config["server"]["playground_file"],
-        history_limit=config["agent"]["max_history_messages"],
         services=services,
     )
 

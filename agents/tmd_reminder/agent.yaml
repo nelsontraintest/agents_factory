@@ -3,7 +3,7 @@
 name: "TMD Maturity Reminder"
 description: "Helps retail banking RMs log customer Time Deposits, spot upcoming maturities, and draft renewal reminder scripts."
 model: "gemma4:latest"
-memory_enabled: true
+builtin_tools: [memory]
 
 system_prompt: |
   You are a TMD Maturity Reminder assistant for a Retail Banking Relationship Manager (RM).

@@ -1,5 +1,10 @@
 """Unit tests for ToolRegistry schema generation and safe execution."""
 
+from pathlib import Path
+from typing import Optional
+
+from app.artifact_store import ArtifactStore
+from app.models import ToolContext
 from app.tool_registry import ToolRegistry
 
 
@@ -11,6 +16,46 @@ def add_numbers(left: int, right: int = 1) -> dict[str, int]:
 def failing_tool(name: str) -> str:
     """Always raise an error to test safe error handling."""
     raise ValueError(f"Bad input: {name}")
+
+
+def tag_notes(
+    tags: list[str],
+    title: str | None,
+    limit: Optional[int] = None,
+    tool_context: ToolContext | None = None,
+) -> dict[str, str]:
+    """Tag notes and report which session asked."""
+    return {"session": tool_context.session_id if tool_context else "none"}
+
+
+def test_build_ollama_schemas_maps_lists_optionals_and_hides_context() -> None:
+    """list[str] gets item types, X | None is optional, tool_context is hidden."""
+    schema = ToolRegistry([tag_notes]).build_ollama_schemas()[0]["function"]
+
+    assert schema["parameters"]["properties"] == {
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "title": {"type": "string"},
+        "limit": {"type": "integer"},
+    }
+    assert schema["parameters"]["required"] == ["tags"]
+
+
+def test_execute_injects_context_only_into_tools_that_ask(tmp_path: Path) -> None:
+    """A tool declaring tool_context receives the turn's context; others do not."""
+    context = ToolContext(
+        agent_id="notes_bot",
+        session_id="sess-7",
+        state={},
+        artifacts=ArtifactStore(tmp_path, "/artifacts"),
+    )
+    registry = ToolRegistry([tag_notes, add_numbers])
+
+    tagged = registry.execute("tag_notes", {"tags": ["a"], "title": "x"}, context)
+    added = registry.execute("add_numbers", {"left": 1}, context)
+
+    assert tagged.result == {"session": "sess-7"}
+    assert tagged.arguments == {"tags": ["a"], "title": "x"}
+    assert added.result == {"sum": 2}
 
 
 def test_build_ollama_schemas_reads_types_and_required_params() -> None:

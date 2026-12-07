@@ -2,9 +2,10 @@
 
 import inspect
 import time
-from typing import Any, Callable
+from types import NoneType, UnionType
+from typing import Any, Callable, Union, get_args, get_origin
 
-from app.models import ToolCallTrace
+from app.models import ToolCallTrace, ToolContext
 
 # Map Python type hints to JSON Schema types expected by Ollama.
 PYTHON_TO_JSON_TYPE: dict[Any, str] = {
@@ -15,6 +16,9 @@ PYTHON_TO_JSON_TYPE: dict[Any, str] = {
     list: "array",
     dict: "object",
 }
+
+# A tool that declares this parameter receives the turn's ToolContext.
+CONTEXT_PARAMETER = "tool_context"
 
 MS_PER_SECOND = 1000
 
@@ -49,7 +53,12 @@ class ToolRegistry:
             self._build_single_schema(function) for function in self._tools.values()
         ]
 
-    def execute(self, tool_name: str, arguments: dict[str, Any]) -> ToolCallTrace:
+    def execute(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+        context: ToolContext | None = None,
+    ) -> ToolCallTrace:
         """Run one registered tool safely and return a trace of what happened."""
         start_time = time.perf_counter()
 
@@ -63,9 +72,15 @@ class ToolRegistry:
                 succeeded=False,
             )
 
+        # Hand the turn's context to tools that ask for it; the model never sees it.
+        function = self._tools[tool_name]
+        call_arguments = dict(arguments)
+        if CONTEXT_PARAMETER in inspect.signature(function).parameters:
+            call_arguments[CONTEXT_PARAMETER] = context
+
         # Run the tool function and catch errors so one bad tool does not crash chat.
         try:
-            result = self._tools[tool_name](**arguments)
+            result = function(**call_arguments)
             succeeded = True
         except Exception as error:
             result = {"error": f"{type(error).__name__}: {error}"}
@@ -83,14 +98,16 @@ class ToolRegistry:
     def _build_single_schema(self, function: Callable[..., Any]) -> dict[str, Any]:
         """Inspect one Python function's signature and docstring to build its schema."""
         signature = inspect.signature(function)
-        properties: dict[str, dict[str, str]] = {}
+        properties: dict[str, dict[str, Any]] = {}
         required: list[str] = []
 
-        # Read each parameter's type hint and whether it has a default value.
+        # Read each parameter's type hint and whether the model must fill it in.
         for param_name, param in signature.parameters.items():
-            json_type = PYTHON_TO_JSON_TYPE.get(param.annotation, "string")
-            properties[param_name] = {"type": json_type}
-            if param.default is inspect.Parameter.empty:
+            if param_name == CONTEXT_PARAMETER:
+                continue
+            annotation, is_optional = self._unwrap_optional(param.annotation)
+            properties[param_name] = self._json_schema_for(annotation)
+            if param.default is inspect.Parameter.empty and not is_optional:
                 required.append(param_name)
 
         return {
@@ -105,3 +122,21 @@ class ToolRegistry:
                 },
             },
         }
+
+    def _unwrap_optional(self, annotation: Any) -> tuple[Any, bool]:
+        """Turn `X | None` or Optional[X] into (X, True); leave other hints as is."""
+        if get_origin(annotation) not in (Union, UnionType):
+            return annotation, False
+        inner_types = [arg for arg in get_args(annotation) if arg is not NoneType]
+        if len(inner_types) != 1:
+            return annotation, False
+        return inner_types[0], True
+
+    def _json_schema_for(self, annotation: Any) -> dict[str, Any]:
+        """Map one type hint to JSON Schema; list[X] also describes its items."""
+        origin = get_origin(annotation)
+        if origin is list and get_args(annotation):
+            item_type = get_args(annotation)[0]
+            return {"type": "array", "items": self._json_schema_for(item_type)}
+        json_type = PYTHON_TO_JSON_TYPE.get(origin or annotation, "string")
+        return {"type": json_type}

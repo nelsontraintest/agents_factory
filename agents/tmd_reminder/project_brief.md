@@ -14,7 +14,7 @@ renewal reminder so the RM can contact the customer in time.
 
 ## Storage & Memory
 - Local data: `output/tmd_reminder.db` (SQLite deposits table)
-- Cross-session memory (`memory_enabled`): `true` — remember the RM's preferred contact channel / language style
+- Cross-session memory (`builtin_tools: [memory]`): on — remember the RM's preferred contact channel / language style
 
 ## Example Prompts
 - "Add a TMD for Chan Tai Man, ref CUS-1001, HKD 500000 at 3.8% for 6 months, start 2026-06-01, maturity 2026-12-01."

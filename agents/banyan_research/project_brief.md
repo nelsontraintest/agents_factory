@@ -18,7 +18,7 @@ of full transcripts.
 ## Storage & Memory
 - Local data: `output/banyan_tree.db` (SQLite episodes + chunks + FTS5 index)
 - Agent settings: `agents/banyan_research/config.yaml` (playlist URL, chunk size, sync defaults)
-- Cross-session memory (`memory_enabled`): `true` — remember user focus areas
+- Cross-session memory (`builtin_tools: [memory]`): on — remember user focus areas
   (e.g. India, AI hardware, rates) to prefer those topics when searching
 
 ## Example Prompts

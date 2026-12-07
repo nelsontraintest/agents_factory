@@ -22,4 +22,6 @@ agent:
   max_history_messages: 20        # Max recent chat messages sent back to the model
 
 storage:
-  database_file: "output/factory.db"  # SQLite file for sessions and memory (auto-created)
+  database_file: "output/factory.db"  # SQLite file for sessions, session state, and memory (auto-created)
+  artifacts_folder: "output/artifacts"  # Files tools save, one subfolder per agent and session
+  artifacts_url: "/artifacts"           # URL path where the Playground serves artifacts_folder

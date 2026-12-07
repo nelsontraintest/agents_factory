@@ -18,7 +18,7 @@ Create a self-contained agent folder that the Playground auto-discovers immediat
 name: "<Agent Display Name>"
 description: "<One-sentence summary shown in the Playground sidebar.>"
 model: "gemma4:latest"          # Local Ollama model (leave empty to use settings.yaml default)
-memory_enabled: true            # true enables remember_user_fact and recall_user_facts
+builtin_tools: [memory]         # Shared tools to switch on; [] for none. memory adds remember_user_fact and recall_user_facts
 
 system_prompt: |
   You are <role>.

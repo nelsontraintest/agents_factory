@@ -222,7 +222,7 @@
       margin-top: 6px;
     }
 
-    .tool-item, .session-item, .memory-item, .trace-card, .rich-card {
+    .tool-item, .session-item, .memory-item, .trace-card, .artifact-item, .rich-card {
       background: #fff8e7;
       border: 2px solid var(--kodak-black);
       border-radius: 0;
@@ -364,6 +364,28 @@
       border-top: 1px solid rgba(28, 24, 18, 0.12);
     }
     .rich-field span:first-child { color: var(--muted); }
+    .card-table-wrap { overflow-x: auto; margin-top: 8px; }
+    .card-table {
+      border-collapse: collapse;
+      width: 100%;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+    .card-table th {
+      background: var(--kodak-black);
+      color: var(--kodak-yellow);
+      text-align: left;
+      padding: 4px 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-size: 10px;
+    }
+    .card-table td {
+      padding: 4px 8px;
+      border-top: 1px solid rgba(28, 24, 18, 0.12);
+    }
+    .card-table tr:nth-child(even) td { background: rgba(255, 198, 26, 0.12); }
 
     .examples {
       display: flex;
@@ -409,12 +431,14 @@
       background: #fffaf0;
     }
 
-    .tabs { display: flex; gap: 8px; }
+    .tabs { display: flex; gap: 6px; }
     .tab-btn {
       flex: 1;
       text-align: center;
       background: #fff8e7;
       color: var(--muted);
+      padding: 7px 4px;
+      font-size: 10.5px;
     }
     .tab-btn.active {
       background: var(--kodak-yellow);
@@ -452,6 +476,13 @@
       overflow-x: auto;
       white-space: pre-wrap;
       word-break: break-word;
+    }
+
+    .artifact-item img {
+      width: 100%;
+      margin-top: 6px;
+      border: 2px solid var(--kodak-black);
+      background: #fff;
     }
 
     .memory-item {
@@ -555,12 +586,18 @@
   <aside class="inspector">
     <div class="tabs">
       <button id="tab-traces" class="tab-btn active">Traces</button>
+      <button id="tab-state" class="tab-btn">State</button>
+      <button id="tab-artifacts" class="tab-btn">Artifacts</button>
       <button id="tab-memory" class="tab-btn">Memory</button>
     </div>
 
     <div id="panel-traces">
       <div class="empty">Tool calls and timings from each turn will appear here.</div>
     </div>
+
+    <div id="panel-state" style="display: none;"></div>
+
+    <div id="panel-artifacts" style="display: none;"></div>
 
     <div id="panel-memory" style="display: none;">
       <div class="row" style="margin-bottom: 10px;">
@@ -578,8 +615,13 @@
       activeAgent: null,
       sessionId: createSessionId(),
       traces: [],
+      sessionState: {},
+      artifacts: [],
       sending: false,
     };
+
+    const PANEL_TABS = ["traces", "state", "artifacts", "memory"];
+    const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg)$/i;
 
     const el = {
       appTitle: document.getElementById("app-title"),
@@ -599,10 +641,9 @@
       examples: document.getElementById("examples"),
       promptInput: document.getElementById("prompt-input"),
       sendBtn: document.getElementById("send-btn"),
-      tabTraces: document.getElementById("tab-traces"),
-      tabMemory: document.getElementById("tab-memory"),
       panelTraces: document.getElementById("panel-traces"),
-      panelMemory: document.getElementById("panel-memory"),
+      panelState: document.getElementById("panel-state"),
+      panelArtifacts: document.getElementById("panel-artifacts"),
       memoryInput: document.getElementById("memory-input"),
       memoryAddBtn: document.getElementById("memory-add-btn"),
       memoriesList: document.getElementById("memories-list"),
@@ -674,7 +715,6 @@
     async function selectAgent(agent) {
       state.activeAgent = agent;
       state.sessionId = createSessionId();
-      state.traces = [];
 
       el.agentDesc.textContent = agent.description;
       el.chatAgentName.textContent = agent.name;
@@ -683,8 +723,17 @@
       renderTools(agent.tools || []);
       renderExamples(agent.example_prompts || []);
       renderEmptyChat();
-      renderTraces();
+      showSessionPanels([], {}, []);
       await Promise.all([loadSessions(), loadMemories()]);
+    }
+
+    function showSessionPanels(traces, sessionState, artifacts) {
+      state.traces = traces;
+      state.sessionState = sessionState || {};
+      state.artifacts = artifacts || [];
+      renderTraces();
+      renderState();
+      renderArtifacts();
     }
 
     function renderTools(tools) {
@@ -751,8 +800,20 @@
           html += `<div class="rich-field"><span>${escapeHtml(k)}</span><strong>${formatFieldValue(v)}</strong></div>`;
         }
       }
+      if (card.table && Array.isArray(card.table.columns) && Array.isArray(card.table.rows)) {
+        html += buildCardTable(card.table);
+      }
       box.innerHTML = html;
       return box;
+    }
+
+    function buildCardTable(table) {
+      const head = table.columns.map(column => `<th>${escapeHtml(column)}</th>`).join("");
+      const body = table.rows
+        .filter(row => Array.isArray(row))
+        .map(row => `<tr>${row.map(cell => `<td>${formatFieldValue(cell)}</td>`).join("")}</tr>`)
+        .join("");
+      return `<div class="card-table-wrap"><table class="card-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
 
     function formatFieldValue(value) {
@@ -793,8 +854,7 @@
           appendMessage("error", data.detail || "Something went wrong.");
         } else {
           appendMessage("assistant", data.reply || "(empty reply)", data.cards || []);
-          state.traces = (data.traces || []).concat(state.traces);
-          renderTraces();
+          showSessionPanels((data.traces || []).concat(state.traces), data.state, data.artifacts);
           await Promise.all([loadSessions(), loadMemories()]);
         }
       } catch (err) {
@@ -826,6 +886,34 @@
       `).join("");
     }
 
+    function renderState() {
+      if (Object.keys(state.sessionState).length === 0) {
+        el.panelState.innerHTML = '<div class="empty">No session state yet. Tools save it through tool_context.state.</div>';
+        return;
+      }
+      el.panelState.innerHTML = `<pre>${escapeHtml(JSON.stringify(state.sessionState, null, 2))}</pre>`;
+    }
+
+    function renderArtifacts() {
+      if (state.artifacts.length === 0) {
+        el.panelArtifacts.innerHTML = '<div class="empty">No files saved in this session yet.</div>';
+        return;
+      }
+      el.panelArtifacts.innerHTML = state.artifacts.map(a => `
+        <div class="artifact-item">
+          <div class="trace-head">
+            <a class="tool-name" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(a.filename)}</a>
+            <span class="badge">${formatBytes(a.size_bytes)}</span>
+          </div>
+          ${IMAGE_FILE.test(a.filename) ? `<img src="${escapeHtml(a.url)}" alt="${escapeHtml(a.filename)}" />` : ""}
+        </div>
+      `).join("");
+    }
+
+    function formatBytes(size) {
+      return size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`;
+    }
+
     async function loadSessions() {
       if (!state.activeAgent) return;
       const res = await fetch(`/api/sessions/${state.activeAgent.agent_id}`);
@@ -851,9 +939,12 @@
       const res = await fetch(`/api/sessions/${state.activeAgent.agent_id}/${sessionId}`);
       const data = await res.json();
       el.messages.innerHTML = "";
+      let traces = [];
       for (const msg of data.messages || []) {
-        appendMessage(msg.role, msg.content);
+        appendMessage(msg.role, msg.content, msg.cards || []);
+        traces = (msg.traces || []).concat(traces);
       }
+      showSessionPanels(traces, data.state, data.artifacts);
       await loadSessions();
     }
 
@@ -915,10 +1006,9 @@
     el.newSessionBtn.onclick = () => {
       if (!state.activeAgent) return;
       state.sessionId = createSessionId();
-      state.traces = [];
       el.chatSessionLabel.textContent = state.sessionId;
       renderEmptyChat();
-      renderTraces();
+      showSessionPanels([], {}, []);
       loadSessions();
     };
     el.sendBtn.onclick = sendMessage;
@@ -928,18 +1018,14 @@
         sendMessage();
       }
     });
-    el.tabTraces.onclick = () => {
-      el.tabTraces.classList.add("active");
-      el.tabMemory.classList.remove("active");
-      el.panelTraces.style.display = "block";
-      el.panelMemory.style.display = "none";
-    };
-    el.tabMemory.onclick = () => {
-      el.tabMemory.classList.add("active");
-      el.tabTraces.classList.remove("active");
-      el.panelMemory.style.display = "block";
-      el.panelTraces.style.display = "none";
-    };
+    for (const tab of PANEL_TABS) {
+      document.getElementById(`tab-${tab}`).onclick = () => {
+        for (const other of PANEL_TABS) {
+          document.getElementById(`tab-${other}`).classList.toggle("active", other === tab);
+          document.getElementById(`panel-${other}`).style.display = other === tab ? "block" : "none";
+        }
+      };
+    }
     el.memoryAddBtn.onclick = addMemory;
 
     loadInitialData();

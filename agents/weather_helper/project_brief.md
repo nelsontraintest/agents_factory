@@ -12,7 +12,7 @@ preferences across sessions.
    file under `output/`.
 3. `list_travel_notes()` — Lists all saved travel notes.
 4. Built-in memory tools (`remember_user_fact`, `recall_user_facts`) enabled via
-   `memory_enabled: true`.
+   `builtin_tools: [memory]`.
 
 ## Example Prompts
 - "What's the weather in Tokyo right now?"
