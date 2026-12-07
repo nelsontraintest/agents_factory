@@ -1,6 +1,9 @@
 """Unit tests for the python_sandbox builtin tool and PythonSandbox limits."""
 
+import os
 from pathlib import Path
+import subprocess
+import time
 
 from app.artifact_store import ArtifactStore
 from app.builtin_tools import BuiltinTools
@@ -68,6 +71,34 @@ def test_run_stops_code_that_runs_past_the_timeout(tmp_path: Path) -> None:
     assert result["timed_out"] is True
     assert result["exit_code"] is None
     assert result["stdout"] == "start\n"
+
+
+def test_timeout_also_kills_processes_the_code_started(tmp_path: Path) -> None:
+    """A process spawned by timed-out code does not outlive the run."""
+    sandbox = _make_sandbox(tmp_path, timeout_seconds=1)
+    spawning_code = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        "open('child.pid', 'w').write(str(child.pid))\n"
+        "while True: pass"
+    )
+
+    result = sandbox.run("math_bot", "sess-1", spawning_code)
+    child_pid = int((tmp_path / "sandbox" / "math_bot" / "sess-1" / "child.pid").read_text())
+    time.sleep(0.2)
+
+    assert result["timed_out"] is True
+    assert not _is_running(child_pid)
+
+
+def _is_running(pid: int) -> bool:
+    """Return True if a live (non-zombie) process has this pid."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return bool(state.stdout.strip()) and not state.stdout.strip().startswith("Z")
 
 
 def test_files_persist_within_a_session_only(tmp_path: Path) -> None:

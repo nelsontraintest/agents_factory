@@ -2,17 +2,27 @@
 
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from typing import Any
 
-# POSIX resource limits; Windows has no `resource` module, so limits are skipped.
+TRUNCATED_NOTE = "\n...[output truncated]"
+
+# Runs inside the child: apply POSIX limits (skipped on Windows, which has no
+# `resource` module), then run the model's code read from stdin. Setting limits
+# here instead of in preexec_fn avoids preexec_fn's deadlock risk in threaded servers.
+BOOTSTRAP = """
+import sys
 try:
     import resource
+    cpu_seconds, file_bytes = int(sys.argv[1]), int(sys.argv[2])
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (file_bytes, file_bytes))
 except ImportError:
-    resource = None
-
-TRUNCATED_NOTE = "\n...[output truncated]"
+    pass
+exec(compile(sys.stdin.read(), "<sandbox>", "exec"), {"__name__": "__main__"})
+"""
 
 
 class PythonSandbox:
@@ -38,39 +48,51 @@ class PythonSandbox:
         session_folder.mkdir(parents=True, exist_ok=True)
 
         # Step 2: Run isolated Python (-I ignores env vars and user site-packages)
-        # with only PATH in its environment.
+        # with only PATH in its environment, in its own process group.
+        # The CPU cap is a backstop one second past the wall-clock timeout.
+        limits = [str(self._timeout_seconds + 1), str(self._max_file_bytes)]
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-c", BOOTSTRAP, *limits],
+            cwd=session_folder,
+            env={"PATH": os.environ.get("PATH", "")},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+
+        # Step 3: Wait for the result; on timeout kill the whole process group so
+        # anything the code spawned dies too, then keep the partial output.
         try:
-            completed = subprocess.run(
-                [sys.executable, "-I", "-c", code],
-                cwd=session_folder,
-                env={"PATH": os.environ.get("PATH", "")},
-                capture_output=True,
-                text=True,
-                timeout=self._timeout_seconds,
-                preexec_fn=self._limit_resources if resource else None,
-            )
-        except subprocess.TimeoutExpired as error:
-            # The child was killed, so there is no exit code; keep partial output.
+            stdout, stderr = process.communicate(code, timeout=self._timeout_seconds)
+        except subprocess.TimeoutExpired:
+            self._kill_group(process)
+            stdout, stderr = process.communicate()
             return {
-                "stdout": self._clip(error.stdout),
-                "stderr": self._clip(error.stderr),
+                "stdout": self._clip(stdout),
+                "stderr": self._clip(stderr),
                 "exit_code": None,
                 "timed_out": True,
             }
 
         return {
-            "stdout": self._clip(completed.stdout),
-            "stderr": self._clip(completed.stderr),
-            "exit_code": completed.returncode,
+            "stdout": self._clip(stdout),
+            "stderr": self._clip(stderr),
+            "exit_code": process.returncode,
             "timed_out": False,
         }
 
-    def _limit_resources(self) -> None:
-        """Cap CPU seconds and written file size inside the child before it starts."""
-        cpu_seconds = self._timeout_seconds
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
-        file_bytes = self._max_file_bytes
-        resource.setrlimit(resource.RLIMIT_FSIZE, (file_bytes, file_bytes))
+    def _kill_group(self, process: subprocess.Popen) -> None:
+        """Kill the child and every process it started (POSIX), or just the child."""
+        if not hasattr(os, "killpg"):
+            process.kill()
+            return
+        # macOS raises PermissionError when the group leader has already exited.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
 
     def _clip(self, output: str | bytes | None) -> str:
         """Return output as text, cut to max_output_chars with a note if longer."""
