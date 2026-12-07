@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import agents.tmd_reminder.tools as tmd_tools
-from app.tmd_book import TmdBook
+from agents.tmd_reminder.tmd_book import TmdBook
 
 
 def test_list_upcoming_only_includes_window(tmp_path: Path) -> None:

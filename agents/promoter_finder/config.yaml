@@ -14,7 +14,7 @@ scoring:
   hard_max_top_n: 25            # Safety cap for top_n requests
 
 storage:
-  output_folder: "output/promoter_kg"          # Graph JSON + interactive HTML live here
+  output_folder: "output/artifacts/promoter_finder"  # Graph JSON + HTML, served at /artifacts/promoter_finder
   graph_json_name: "friend_zone_graph.json"    # Full serialized knowledge graph
   graph_html_name: "friend_zone_graph.html"    # Advanced full-graph inspector
   ego_html_name: "friend_zone_ego.html"        # Default ego-network inspector

@@ -3,9 +3,9 @@
 from pathlib import Path
 from typing import Any
 
+from agents.promoter_finder.promoter_kg import PromoterKnowledgeGraph
+from agents.promoter_finder.promoter_viz import write_promoter_graph_html
 from app.config_loader import PROJECT_ROOT, load_yaml_file
-from app.promoter_kg import PromoterKnowledgeGraph
-from app.promoter_viz import write_promoter_graph_html
 
 AGENT_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = AGENT_DIR / "config.yaml"
@@ -311,10 +311,10 @@ def _inspect_url(focus_customer_id: str = "") -> str:
 
 
 def _url_for(html_name: str, focus_customer_id: str = "") -> str:
-    """Build a /graphs URL for a generated HTML file."""
+    """Build an /artifacts/promoter_finder URL for a generated HTML file."""
     config = _load_config()
     base = str(config["server"]["public_base_url"]).rstrip("/")
-    url = f"{base}/graphs/{html_name}"
+    url = f"{base}/artifacts/promoter_finder/{html_name}"
     if focus_customer_id.strip():
         url += f"?focus={focus_customer_id.strip()}"
     return url

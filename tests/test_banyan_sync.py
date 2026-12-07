@@ -1,7 +1,7 @@
 """Unit tests for Banyan caption chunking without hitting the network."""
 
-from app.banyan_library import BanyanLibrary
-from app.banyan_sync import BanyanSyncService
+from agents.banyan_research.banyan_library import BanyanLibrary
+from agents.banyan_research.banyan_sync import BanyanSyncService
 
 
 def _make_service(tmp_path) -> BanyanSyncService:

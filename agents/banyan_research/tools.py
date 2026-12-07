@@ -3,8 +3,8 @@
 from pathlib import Path
 from typing import Any
 
-from app.banyan_library import BanyanLibrary
-from app.banyan_sync import BanyanSyncService
+from agents.banyan_research.banyan_library import BanyanLibrary
+from agents.banyan_research.banyan_sync import BanyanSyncService
 from app.config_loader import PROJECT_ROOT, load_yaml_file
 
 AGENT_DIR = Path(__file__).resolve().parent

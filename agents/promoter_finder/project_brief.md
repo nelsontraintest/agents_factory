@@ -26,7 +26,7 @@ users **inspect an interactive graph**.
   quality (transactions, spend, digital logins, product holdings)
 
 ## Storage & Memory
-- Local data: `output/promoter_kg/` (graph JSON + interactive HTML)
+- Local data: `output/artifacts/promoter_finder/` (graph JSON + interactive HTML)
 - Cross-session memory: `true` — remember analyst focus segments (e.g. mass affluent)
 
 ## Example Prompts

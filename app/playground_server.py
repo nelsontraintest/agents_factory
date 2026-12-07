@@ -6,10 +6,8 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app.config_loader import PROJECT_ROOT
 from app.models import AgentSpec, FactoryServices
 from app.tool_registry import ToolRegistry
 
@@ -49,7 +47,6 @@ class PlaygroundServer:
         self._ollama_client = services.ollama_client
         self.api = FastAPI(title=app_name)
         self._register_routes()
-        self._mount_graph_files()
 
     def _register_routes(self) -> None:
         """Attach the HTML page and JSON API endpoints to FastAPI."""
@@ -81,16 +78,6 @@ class PlaygroundServer:
             "/api/memories/{memory_id}",
             self._delete_memory,
             methods=["DELETE"],
-        )
-
-    def _mount_graph_files(self) -> None:
-        """Serve interactive graph HTML files from output/promoter_kg at /graphs."""
-        graphs_dir = PROJECT_ROOT / "output" / "promoter_kg"
-        graphs_dir.mkdir(parents=True, exist_ok=True)
-        self.api.mount(
-            "/graphs",
-            StaticFiles(directory=str(graphs_dir)),
-            name="graphs",
         )
 
     def _serve_ui(self) -> HTMLResponse:

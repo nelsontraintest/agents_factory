@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
-from app.banyan_library import BanyanLibrary
+from agents.banyan_research.banyan_library import BanyanLibrary
 
 
 class BanyanSyncService:

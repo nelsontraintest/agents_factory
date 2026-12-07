@@ -4,8 +4,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from agents.tmd_reminder.tmd_book import TmdBook
 from app.config_loader import PROJECT_ROOT
-from app.tmd_book import TmdBook
 
 DB_FILE = PROJECT_ROOT / "output" / "tmd_reminder.db"
 

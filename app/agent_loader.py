@@ -1,6 +1,7 @@
 """Discover and load every agent defined in a subfolder under agents/."""
 
-import importlib.util
+import importlib
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
@@ -23,6 +24,12 @@ class AgentLoader:
         self._agent_config_name = agent_config_name
         self._tools_file_name = tools_file_name
         self._default_model = default_model
+
+        # Agent tools are imported as packages, so the agents folder's parent
+        # must be on the import path.
+        parent_folder = str(agents_folder.parent)
+        if parent_folder not in sys.path:
+            sys.path.append(parent_folder)
 
     def load_all(self) -> dict[str, AgentSpec]:
         """Load every agent subfolder sorted by folder name."""
@@ -50,10 +57,10 @@ class AgentLoader:
         return self._load_folder(folder, config_file)
 
     def _load_folder(self, folder: Path, config_file: Path) -> AgentSpec:
-        """Parse one agent's YAML config and dynamically load its tools.py."""
+        """Parse one agent's YAML config and import its tools module."""
         raw = load_yaml_file(config_file)
         tools_file = folder / self._tools_file_name
-        tools = self._load_tools(folder.name, tools_file) if tools_file.exists() else []
+        tools = self._load_tools(folder.name) if tools_file.exists() else []
 
         # Use the agent's chosen model, or fall back to settings.yaml default_model.
         model_name = str(raw.get("model") or self._default_model).strip()
@@ -69,21 +76,22 @@ class AgentLoader:
             tools=tools,
         )
 
-    def _load_tools(
-        self,
-        agent_id: str,
-        tools_file: Path,
-    ) -> list[Callable[..., Any]]:
-        """Import an agent's tools.py file dynamically and read its TOOLS list."""
-        module_name = f"agent_tools_{agent_id}"
-        spec = importlib.util.spec_from_file_location(module_name, tools_file)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Could not load tools module: {tools_file}")
+    def _load_tools(self, agent_id: str) -> list[Callable[..., Any]]:
+        """Import agents.<agent_id>.tools fresh and read its TOOLS list."""
+        package_name = f"{self._agents_folder.name}.{agent_id}"
+        module_name = f"{package_name}.{Path(self._tools_file_name).stem}"
 
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        # Step 1: Forget this agent's cached modules so Reload picks up edited code.
+        for loaded_name in list(sys.modules):
+            if loaded_name == package_name or loaded_name.startswith(f"{package_name}."):
+                del sys.modules[loaded_name]
+
+        # Step 2: Import as a package module so tools.py can import its siblings.
+        # invalidate_caches lets a folder created since startup be found.
+        importlib.invalidate_caches()
+        module = importlib.import_module(module_name)
 
         tools = getattr(module, "TOOLS", [])
         if not isinstance(tools, list):
-            raise TypeError(f"TOOLS in {tools_file} must be a list of functions.")
+            raise TypeError(f"TOOLS in {module_name} must be a list of functions.")
         return tools

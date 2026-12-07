@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import agents.promoter_finder.tools as promoter_tools
-from app.promoter_kg import PromoterKnowledgeGraph
-from app.promoter_viz import write_promoter_graph_html
+from agents.promoter_finder.promoter_kg import PromoterKnowledgeGraph
+from agents.promoter_finder.promoter_viz import write_promoter_graph_html
 
 
 def _engine(tmp_path: Path) -> PromoterKnowledgeGraph:

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from app.banyan_library import BanyanLibrary
+from agents.banyan_research.banyan_library import BanyanLibrary
 
 
 def _seed_episode(library: BanyanLibrary, video_id: str, title: str, text: str) -> None:

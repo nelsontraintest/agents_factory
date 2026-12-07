@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import agents.banyan_research.tools as banyan_tools
-from app.banyan_library import BanyanLibrary
+from agents.banyan_research.banyan_library import BanyanLibrary
 
 
 def test_search_and_stats_tools_use_temp_library(
