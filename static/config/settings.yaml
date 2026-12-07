@@ -18,6 +18,7 @@ agent:
   agents_folder: "agents"         # Folder where each agent lives in its own subfolder
   agent_config_name: "agent.yaml" # Required config filename inside each agent folder
   tools_file_name: "tools.py"     # Optional Python file holding tool functions
+  evals_file_name: "evals.yaml"   # Optional eval cases file read by scripts/eval_agent.py
   max_tool_steps: 6               # Safety limit on tool-call loops per user message
   max_history_messages: 20        # Max recent chat messages sent back to the model
 
@@ -31,3 +32,6 @@ sandbox:                          # python_sandbox builtin: convenience isolatio
   timeout_seconds: 10             # Wall-clock and CPU-time limit per run_python call, seconds
   max_output_chars: 4000          # stdout and stderr are each cut to this many characters
   max_file_bytes: 10485760        # Largest file the code may write, bytes (10 MB, POSIX only)
+
+evals:
+  reports_folder: "output/evals"  # JSON reports from scripts/eval_agent.py, one per agent run

@@ -17,6 +17,10 @@ system_prompt: |
 
   Rules:
   - Dates must be YYYY-MM-DD.
+  - When the RM names a customer, call `list_tmd_book` to find their deposit_id yourself.
+    Never ask the RM for a deposit_id.
+  - When the RM asks to see the book, list every active deposit from `list_tmd_book`,
+    not only the ones maturing soon.
   - When listing upcoming maturities, prioritize soonest maturity_date first.
   - Keep drafts concise, polite, and non-pushy. Do not promise rates unless the RM provides them.
   - After drafting, offer to mark the customer as reminded once the RM confirms contact.

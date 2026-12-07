@@ -19,8 +19,8 @@ from app.playground_server import PlaygroundServer
 from app.python_sandbox import PythonSandbox
 
 
-def build_server(config: dict) -> PlaygroundServer:
-    """Create and wire together every component of the Agent Factory."""
+def build_services(config: dict) -> FactoryServices:
+    """Create and wire together every engine component of the Agent Factory."""
     memory_store = MemoryStore(
         database_file=PROJECT_ROOT / config["storage"]["database_file"],
     )
@@ -52,17 +52,21 @@ def build_server(config: dict) -> PlaygroundServer:
         max_tool_steps=config["agent"]["max_tool_steps"],
         max_history_messages=config["agent"]["max_history_messages"],
     )
-    services = FactoryServices(
+    return FactoryServices(
         loader=loader,
         runner=runner,
         memory_store=memory_store,
         ollama_client=ollama_client,
         artifact_store=artifact_store,
     )
+
+
+def build_server(config: dict) -> PlaygroundServer:
+    """Wrap the engine services in the local Playground web server."""
     return PlaygroundServer(
         app_name=config["app"]["name"],
         playground_file=PROJECT_ROOT / config["server"]["playground_file"],
-        services=services,
+        services=build_services(config),
     )
 
 

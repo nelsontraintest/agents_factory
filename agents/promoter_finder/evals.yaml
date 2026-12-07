@@ -1,0 +1,23 @@
+# Eval cases for the Promoter Finder. Run: python scripts/eval_agent.py promoter_finder
+# Reads the saved demo graph (random_seed 42): leader C0007 Kai Patel, C0020 scores
+# 0.8742, and the top 10 promoter scores average 0.76.
+# Each case runs in a new session. expect_tools must each be called at least once;
+# reply_contains must all appear in the reply (case-insensitive).
+
+blocked_tools: [refresh_promoter_graph, inspect_promoter_graph]   # Rewrite the graph files
+
+cases:
+  - name: "top promoters"
+    prompt: "Show me the top 5 likely Promoters."
+    expect_tools: [find_promoters]
+    reply_contains: ["Kai Patel"]
+
+  - name: "explain one score"
+    prompt: "Why does customer C0020 have a high promoter score?"
+    expect_tools: [explain_customer_promoter_score]
+    reply_contains: ["0.87"]
+
+  - name: "average with the sandbox"
+    prompt: "Use Python to compute the average promoter score of the top 10 Promoters."
+    expect_tools: [find_promoters, run_python]
+    reply_contains: ["0.76"]
