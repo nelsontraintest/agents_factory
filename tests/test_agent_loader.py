@@ -8,6 +8,7 @@ from app.agent_loader import AgentLoader
 from app.builtin_tools import BuiltinTools
 from app.config_loader import PROJECT_ROOT
 from app.memory_store import MemoryStore
+from app.python_sandbox import PythonSandbox
 
 AGENT_YAML = (
     'name: "Demo Bot"\n'
@@ -31,7 +32,10 @@ def _make_loader(agents_folder: Path, tmp_path: Path) -> AgentLoader:
         agent_config_name="agent.yaml",
         tools_file_name="tools.py",
         default_model="gemma4:latest",
-        builtin_tools=BuiltinTools(MemoryStore(tmp_path / "factory.db")),
+        builtin_tools=BuiltinTools(
+            MemoryStore(tmp_path / "factory.db"),
+            PythonSandbox(tmp_path / "sandbox", 5, 1000, 1_000_000),
+        ),
     )
 
 

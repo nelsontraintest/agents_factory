@@ -4,6 +4,7 @@ from typing import Any, Callable
 
 from app.memory_store import MemoryStore
 from app.models import ToolContext
+from app.python_sandbox import PythonSandbox
 
 # The builtin whose saved facts are also injected into the system prompt.
 MEMORY_BUILTIN = "memory"
@@ -12,12 +13,14 @@ MEMORY_BUILTIN = "memory"
 class BuiltinTools:
     """Turn builtin names from agent.yaml into ready-to-register tool functions."""
 
-    def __init__(self, memory_store: MemoryStore) -> None:
+    def __init__(self, memory_store: MemoryStore, sandbox: PythonSandbox) -> None:
         """Keep the shared objects the builtin tools need."""
         self._memory_store = memory_store
+        self._sandbox = sandbox
         # Each builtin name maps to a factory that returns its tool functions.
         self._factories: dict[str, Callable[[], list[Callable[..., Any]]]] = {
             MEMORY_BUILTIN: self._build_memory_tools,
+            "python_sandbox": self._build_sandbox_tools,
         }
 
     def build(self, names: list[str]) -> list[Callable[..., Any]]:
@@ -46,3 +49,20 @@ class BuiltinTools:
             return [str(item["fact"]) for item in items]
 
         return [remember_user_fact, recall_user_facts]
+
+    def _build_sandbox_tools(self) -> list[Callable[..., Any]]:
+        """Return the run_python tool backed by the shared PythonSandbox."""
+        sandbox = self._sandbox
+
+        def run_python(code: str, tool_context: ToolContext) -> dict[str, Any]:
+            """Run Python code and return its stdout, stderr, exit_code, and timed_out.
+
+            Use it for exact math, statistics, or reshaping data from earlier tool
+            results instead of calculating in your head. Only printed output comes
+            back, so print() every result you need. The standard library is
+            available. Files you write stay in the working folder for later calls
+            in this chat. Runs are time limited, so keep the code short.
+            """
+            return sandbox.run(tool_context.agent_id, tool_context.session_id, code)
+
+        return [run_python]

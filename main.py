@@ -16,6 +16,7 @@ from app.memory_store import MemoryStore
 from app.models import FactoryServices
 from app.ollama_client import OllamaClient
 from app.playground_server import PlaygroundServer
+from app.python_sandbox import PythonSandbox
 
 
 def build_server(config: dict) -> PlaygroundServer:
@@ -31,12 +32,18 @@ def build_server(config: dict) -> PlaygroundServer:
         base_url=config["ollama"]["base_url"],
         timeout_seconds=config["ollama"]["timeout_seconds"],
     )
+    sandbox = PythonSandbox(
+        working_folder=PROJECT_ROOT / config["sandbox"]["working_folder"],
+        timeout_seconds=config["sandbox"]["timeout_seconds"],
+        max_output_chars=config["sandbox"]["max_output_chars"],
+        max_file_bytes=config["sandbox"]["max_file_bytes"],
+    )
     loader = AgentLoader(
         agents_folder=PROJECT_ROOT / config["agent"]["agents_folder"],
         agent_config_name=config["agent"]["agent_config_name"],
         tools_file_name=config["agent"]["tools_file_name"],
         default_model=config["ollama"]["default_model"],
-        builtin_tools=BuiltinTools(memory_store=memory_store),
+        builtin_tools=BuiltinTools(memory_store=memory_store, sandbox=sandbox),
     )
     runner = AgentRunner(
         ollama_client=ollama_client,

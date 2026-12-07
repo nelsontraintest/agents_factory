@@ -71,6 +71,14 @@ python -m pytest
 - Banyan playlist / chunk / search settings:
   `agents/banyan_research/config.yaml`
 
+## Python Sandbox
+Agents that list `python_sandbox` in `builtin_tools` (today: Promoter Finder) get a
+`run_python` tool for exact math and data analysis. It runs the code with `python -I`
+in a per-session folder under `output/sandbox/`, with only `PATH` in its environment,
+a timeout, capped output, and CPU and file-size limits (the `sandbox` section of
+`static/config/settings.yaml`). This is convenience isolation, not a security
+boundary: the code runs as your user and can read and write your files.
+
 ## Creating a New Agent
 Ask Cursor:
 - *"Design a new agent for [your idea]"* (uses `design-agent`)

@@ -25,3 +25,9 @@ storage:
   database_file: "output/factory.db"  # SQLite file for sessions, session state, and memory (auto-created)
   artifacts_folder: "output/artifacts"  # Files tools save, one subfolder per agent and session
   artifacts_url: "/artifacts"           # URL path where the Playground serves artifacts_folder
+
+sandbox:                          # python_sandbox builtin: convenience isolation, not security
+  working_folder: "output/sandbox"  # Per-session working folders: <folder>/<agent>/<session>/
+  timeout_seconds: 10             # Wall-clock and CPU-time limit per run_python call, seconds
+  max_output_chars: 4000          # stdout and stderr are each cut to this many characters
+  max_file_bytes: 10485760        # Largest file the code may write, bytes (10 MB, POSIX only)

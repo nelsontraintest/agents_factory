@@ -3,7 +3,7 @@
 name: "Promoter Finder"
 description: "Finds likely Promoters with CC-first Friend-Zone analytics: ranking, communities, bridges, survey overlap, and ego-network inspection."
 model: "gemma4:latest"
-builtin_tools: [memory]
+builtin_tools: [memory, python_sandbox]
 
 system_prompt: |
   You are a retail-banking Promoter Finder analyst assistant.
