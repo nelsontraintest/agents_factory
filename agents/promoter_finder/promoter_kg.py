@@ -277,16 +277,17 @@ def compare_layer_rankings(
     for layer, edge_types in RANKING_LAYERS.items():
         scores = promoter_scores(graph, friend_digraph(graph, edge_types), activity, settings)
         top[layer] = sorted(scores, key=lambda cid: (-scores[cid]["promoter_score"], cid))[:top_n]
-    overlap = {}
+    overlap, shared_counts = {}, {}
     for index, left in enumerate(RANKING_LAYERS):
         for right in list(RANKING_LAYERS)[index + 1 :]:
             shared, either = set(top[left]) & set(top[right]), set(top[left]) | set(top[right])
+            shared_counts[f"{left} vs {right}"] = len(shared)
             overlap[f"{left} vs {right}"] = round(len(shared) / len(either), 4) if either else 0.0
     unique = {
         layer: sorted(set(ids) - {cid for other, other_ids in top.items() if other != layer for cid in other_ids})
         for layer, ids in top.items()
     }
-    return {"top": top, "jaccard_overlap": overlap, "unique": unique}
+    return {"top": top, "shared_in_top_n": shared_counts, "jaccard_overlap": overlap, "unique": unique}
 
 
 def customer_ids(graph: nx.MultiDiGraph) -> list[str]:

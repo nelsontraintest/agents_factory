@@ -1,8 +1,11 @@
 """Tools for the Promoter Finder knowledge-graph agent."""
 
+import csv
 from dataclasses import asdict
 from datetime import timedelta
+import io
 from pathlib import Path
+import re
 from typing import Any
 
 import networkx as nx
@@ -38,6 +41,7 @@ from agents.promoter_finder.promoter_metrics import (
     weighted_pagerank,
 )
 from agents.promoter_finder.promoter_viz import render_graph_html
+from agents.promoter_finder.shortlists import ShortlistStore
 from app.config_loader import PROJECT_ROOT, load_yaml_file
 from app.models import ToolContext
 
@@ -135,27 +139,7 @@ def explain_customer_promoter_score(tool_context: ToolContext, customer_id: str)
     detail = _load_graph(tool_context).explain(clean_id)
     if detail is None:
         return {"error": f"Customer '{clean_id}' is not in the graph."}
-    row, community, reach = detail["customer"], detail["community"], detail["reach"]
-    links = [
-        [link["neighbor_id"], link["neighbor_type"], ", ".join(link["edge_types"]), link["weight"]]
-        for link in detail["top_friend_zone_links"]
-    ]
-    return {
-        "status": "ok",
-        "detail": detail,
-        "card": {
-            "title": clean_id,
-            "subtitle": f"Promoter score {row['promoter_score']} · {'Promoter' if row['is_promoter'] else 'not a Promoter'}",
-            "fields": {
-                "Centrality (0-1)": row["centrality_score"],
-                "Quality (0-1)": row["quality_score"],
-                "Community": f"{community['community_id']} · {community['promoters']} promoters of {community['customers']}",
-                "Reach, 1 hop": f"{reach['1_hop']['customers']} customers, {reach['1_hop']['external']} external",
-                "Reach, 2 hops": f"{reach['2_hop']['customers']} customers, {reach['2_hop']['external']} external",
-            },
-            "table": {"columns": ["Linked to", "Type", "Via", "Strength"], "rows": links},
-        },
-    }
+    return {"status": "ok", "detail": detail, "card": _explain_card(clean_id, detail)}
 
 
 def compare_centralities(tool_context: ToolContext, top_n: int = 10) -> dict[str, Any]:
@@ -170,12 +154,11 @@ def compare_centralities(tool_context: ToolContext, top_n: int = 10) -> dict[str
     friends = friend_graph(graph.graph)
     pagerank = weighted_pagerank(friend_digraph(graph.graph))
     rows = rank_centralities(friends, pagerank, sorted(graph.scores), limit)
-    agreement = {row["customer_id"]: row["times_in_top_n"] for row in rows}
-    columns = ["Customer", *CENTRALITIES, f"Times in top {limit}"]
-    table = {"columns": columns, "rows": [[row[key] for key in ("customer_id", *CENTRALITIES, "times_in_top_n")] for row in rows[:limit]]}
+    keys = ("customer_id", *CENTRALITIES, "times_in_top_n")
+    table = {"columns": ["Customer", *CENTRALITIES, f"Times in top {limit}"], "rows": [[row[k] for k in keys] for row in rows[:limit]]}
     url = _save_view(
         tool_context, graph, set(friends), "centralities.html", "Centrality agreement",
-        table, color_by="times_in_top_n", values=agreement,
+        table, color_by="times_in_top_n", values={row["customer_id"]: row["times_in_top_n"] for row in rows},
     )
     return {
         "status": "ok",
@@ -202,23 +185,11 @@ def detect_communities(tool_context: ToolContext, method: str = "louvain") -> di
     choice = method.strip().lower() or "louvain"
     if choice not in COMMUNITY_METHODS:
         return {"error": f"method must be one of: {', '.join(COMMUNITY_METHODS)}."}
-    limits = _load_config()["communities"]
     graph = _load_graph(tool_context)
     friends = friend_graph(graph.graph)
     communities = find_communities(friends, choice, _seed())
     community_of = community_labels(communities)
-    rows = summarize_communities(communities, graph.scores)
-    listed = [row for row in rows if row["customers"] >= limits["min_customers"]]
-    result = {
-        "status": "ok",
-        "method": choice,
-        "modularity": modularity(friends, communities),
-        "community_count": len(listed),
-        "small_groups": len(rows) - len(listed),
-        "communities": listed,
-        "untapped_circles": [row["community_id"] for row in listed if row["promoters"] == 0],
-        "bridges": find_bridges(friends, community_of, set(graph.scores), limits["bridge_count"]),
-    }
+    result = _community_result(choice, friends, communities, community_of, graph.scores)
     card = _communities_card(result)
     result["view_url"] = _save_view(
         tool_context, graph, set(friends), f"communities_{choice}.html", card["title"],
@@ -299,7 +270,8 @@ def find_bill_split_hosts(
 
     A bill split is a dining card payment followed within window_hours by PayMe
     transfers to the payer from 2+ different people. Ranks hosts by bill splits, then
-    by distinct friends who paid them back.
+    by distinct friends who paid them back. Keep window_hours at 6 unless the user
+    names a window; wider windows count ordinary transfers as repayments.
     """
     config = _load_config()
     rules = config["bill_split"]
@@ -313,21 +285,12 @@ def find_bill_split_hosts(
         rules["dining_categories"], timedelta(hours=hours), int(rules["min_friends"]),
     )
     rows = hosts[: _clamp_top_n(top_n)]
-    table = [
-        [h["customer_id"], h["events"], h["distinct_friends"], h["repaid_total"], h["last_event"], "yes" if graph.scores[h["customer_id"]]["is_promoter"] else "no"]
-        for h in rows
-    ]
     return {
         "status": "ok",
         "window_hours": hours,
         "host_count": len(hosts),
         "hosts": rows,
-        "card": {
-            "title": "Bill-split hosts",
-            "subtitle": f"Dining paid by card, repaid by {rules['min_friends']}+ people over PayMe within {hours} h",
-            "fields": {"Hosts found": len(hosts), "Dining categories": ", ".join(rules["dining_categories"])},
-            "table": {"columns": ["Host", "Bill splits", "Distinct friends", "Repaid (HKD)", "Last", "Promoter"], "rows": table},
-        },
+        "card": _bill_split_card(rows, len(hosts), hours, rules, graph.promoter_ids()),
     }
 
 
@@ -335,15 +298,18 @@ def compare_layers(tool_context: ToolContext, top_n: int = 10) -> dict[str, Any]
     """Compare promoter rankings built from card ties only, PayMe only, and all combined.
 
     The card layer uses shared merchants and households. Returns the top N per layer,
-    how much each pair of top-N lists overlaps (Jaccard, 0 to 1), and customers who are
-    top N in one layer only.
+    how many customers each pair of top-N lists shares, their Jaccard overlap (shared
+    customers / customers in either list, 0 to 1), and customers top N in one layer only.
     """
     limit = _clamp_top_n(top_n)
     graph = _load_graph(tool_context)
     result = compare_layer_rankings(graph.graph, _settings(_load_config()), limit)
     top = result["top"]
     rows = [[rank + 1, *(ids[rank] if rank < len(ids) else "" for ids in top.values())] for rank in range(limit)]
-    fields = {f"Overlap {pair}": value for pair, value in result["jaccard_overlap"].items()}
+    fields = {
+        f"{pair}": f"{result['shared_in_top_n'][pair]} of {limit} shared · Jaccard {value}"
+        for pair, value in result["jaccard_overlap"].items()
+    }
     fields.update({f"Only in {layer}": ", ".join(ids) or "none" for layer, ids in result["unique"].items()})
     return {
         "status": "ok",
@@ -393,11 +359,8 @@ def inspect_promoter_graph(
     if focus not in graph.scores:
         return {"error": f"focus_customer_id '{focus}' is not in the graph."}
     node_ids = graph.ego_node_ids(focus) if mode == "ego" else set(graph.graph.nodes)
-    shown = [row for row in graph.ranked() if row["customer_id"] in node_ids][:10]
-    url = _save_view(
-        tool_context, graph, node_ids, f"inspect_{mode}_{focus}.html",
-        f"Promoter graph · {mode} view", _score_table(shown), focus_id=focus,
-    )
+    shown = _score_table([row for row in graph.ranked() if row["customer_id"] in node_ids][:10])
+    url = _save_view(tool_context, graph, node_ids, f"inspect_{mode}_{focus}.html", f"Promoter graph · {mode} view", shown, focus_id=focus)
     return {
         "status": "ok",
         "view": mode,
@@ -408,6 +371,61 @@ def inspect_promoter_graph(
             "title": "Graph inspector",
             "subtitle": f"{mode} view · focus {focus}",
             "fields": {"Open view": url, "Nodes shown": len(node_ids)},
+        },
+    }
+
+
+def save_shortlist(
+    tool_context: ToolContext,
+    name: str,
+    customer_ids: list[str],
+    reason: str,
+) -> dict[str, Any]:
+    """Save customers the analyst picked as a named shortlist for action.
+
+    Call it after the user chooses customers. Saving the same name again replaces that
+    shortlist. Every ID must be a customer in the graph, or nothing is saved. Returns a
+    CSV download URL with each customer's promoter score, community, and the reason.
+    """
+    clean_name = name.strip()
+    ids = list(dict.fromkeys(cid.strip() for cid in customer_ids if cid.strip()))
+    if not clean_name or not ids:
+        return {"error": "Give a shortlist name and at least one customer_id."}
+    graph = _load_graph(tool_context)
+    unknown = [cid for cid in ids if cid not in graph.scores]
+    if unknown:
+        return {"error": f"Not customers in the graph: {', '.join(unknown)}. Nothing was saved."}
+    members = [graph.scores[cid] for cid in ids]
+    saved = _shortlists().save(clean_name, reason.strip(), members)
+    csv_url = tool_context.save_artifact(f"shortlist_{_slug(clean_name)}.csv", _shortlist_csv(members, reason.strip()))["url"]
+    return {
+        "status": "saved",
+        **saved,
+        "customer_ids": ids,
+        "csv_url": csv_url,
+        "card": {
+            "title": f"Shortlist saved · {clean_name}",
+            "subtitle": reason.strip(),
+            "fields": {"Customers": len(ids), "Download CSV": csv_url},
+            "table": _score_table(members),
+        },
+    }
+
+
+def list_shortlists() -> dict[str, Any]:
+    """List saved shortlists: name, number of customers, reason, and when it was saved."""
+    shortlists = _shortlists().list_all()
+    return {
+        "status": "ok",
+        "count": len(shortlists),
+        "shortlists": shortlists,
+        "card": {
+            "title": "Saved shortlists",
+            "subtitle": f"{len(shortlists)} saved",
+            "table": {
+                "columns": ["Name", "Customers", "Reason", "Saved at"],
+                "rows": [[s["name"], s["count"], s["reason"], s["created_at"]] for s in shortlists],
+            },
         },
     }
 
@@ -425,6 +443,25 @@ def _seed() -> int:
 def _clamp_top_n(top_n: int) -> int:
     """Keep top_n between 1 and the configured hard maximum."""
     return max(1, min(int(top_n), int(_load_config()["scoring"]["hard_max_top_n"])))
+
+
+def _shortlists() -> ShortlistStore:
+    """Open the shortlist database named in config.yaml."""
+    return ShortlistStore(PROJECT_ROOT / _load_config()["storage"]["shortlist_db"])
+
+
+def _shortlist_csv(members: list[dict[str, Any]], reason: str) -> str:
+    """Write shortlist members as CSV text: id, promoter_score, community, reason."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["id", "promoter_score", "community", "reason"])
+    writer.writerows([row["customer_id"], row["promoter_score"], row["community_id"], reason] for row in members)
+    return buffer.getvalue()
+
+
+def _slug(text: str) -> str:
+    """Turn a shortlist name into a safe file-name part."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_") or "shortlist"
 
 
 def _graph_file(config: dict[str, Any]) -> Path:
@@ -568,11 +605,7 @@ def _referral_result(
     """Build the referral tree from root, count reach per hop, and save its view."""
     limit = max(1, min(int(hops), int(_load_config()["trees"]["max_hops"])))
     tree = referral_tree(friends, root, limit)
-    by_hop = []
-    for hop in range(1, limit + 1):
-        reached = [node for node, info in tree.items() if info["hop"] == hop]
-        customers = sum(node in graph.scores for node in reached)
-        by_hop.append({"hop": hop, "customers": customers, "external": len(reached) - customers})
+    by_hop = _reach_by_hop(tree, set(graph.scores), limit)
     targets = sorted(n for n in tree if n != root and n in graph.scores and not graph.scores[n]["is_promoter"])
     table = {"columns": ["Hop", "HSBC customers", "External"], "rows": [[r["hop"], r["customers"], r["external"]] for r in by_hop]}
     edges = [
@@ -580,10 +613,9 @@ def _referral_result(
         for node, info in tree.items()
         if info["parent"]
     ]
-    hop_of = {node: info["hop"] for node, info in tree.items()}
     url = _save_view(
         tool_context, graph, set(tree), f"tree_referral_{root}.html", f"Referral reach of {root}",
-        table, color_by="hop", values=hop_of, focus_id=root, edges=edges,
+        table, color_by="hop", values={node: info["hop"] for node, info in tree.items()}, focus_id=root, edges=edges,
     )
     return {
         "status": "ok",
@@ -599,6 +631,80 @@ def _referral_result(
             "fields": {"Non-Promoter customers in reach": len(targets), "Open view": url},
             "table": table,
         },
+    }
+
+
+def _reach_by_hop(tree: dict[str, dict[str, Any]], customer_ids: set[str], hops: int) -> list[dict[str, int]]:
+    """Count HSBC customers and External people reached at each hop of a referral tree."""
+    by_hop = []
+    for hop in range(1, hops + 1):
+        reached = [node for node, info in tree.items() if info["hop"] == hop]
+        customers = sum(node in customer_ids for node in reached)
+        by_hop.append({"hop": hop, "customers": customers, "external": len(reached) - customers})
+    return by_hop
+
+
+def _explain_card(customer_id: str, detail: dict[str, Any]) -> dict[str, Any]:
+    """Build the explain card: score parts, community, reach, and strongest ties."""
+    row, community, reach = detail["customer"], detail["community"], detail["reach"]
+    links = [
+        [link["neighbor_id"], link["neighbor_type"], ", ".join(link["edge_types"]), link["weight"]]
+        for link in detail["top_friend_zone_links"]
+    ]
+    return {
+        "title": customer_id,
+        "subtitle": f"Promoter score {row['promoter_score']} · {'Promoter' if row['is_promoter'] else 'not a Promoter'}",
+        "fields": {
+            "Centrality (0-1)": row["centrality_score"],
+            "Quality (0-1)": row["quality_score"],
+            "Community": f"{community['community_id']} · {community['promoters']} promoters of {community['customers']}",
+            "Reach, 1 hop": f"{reach['1_hop']['customers']} customers, {reach['1_hop']['external']} external",
+            "Reach, 2 hops": f"{reach['2_hop']['customers']} customers, {reach['2_hop']['external']} external",
+        },
+        "table": {"columns": ["Linked to", "Type", "Via", "Strength"], "rows": links},
+    }
+
+
+def _community_result(
+    method: str,
+    friends: nx.Graph,
+    communities: list[set[str]],
+    community_of: dict[str, str],
+    scores: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Summarize communities: modularity, listed circles, untapped circles, bridges."""
+    limits = _load_config()["communities"]
+    rows = summarize_communities(communities, scores)
+    listed = [row for row in rows if row["customers"] >= limits["min_customers"]]
+    return {
+        "status": "ok",
+        "method": method,
+        "modularity": modularity(friends, communities),
+        "community_count": len(listed),
+        "small_groups": len(rows) - len(listed),
+        "communities": listed,
+        "untapped_circles": [row["community_id"] for row in listed if row["promoters"] == 0],
+        "bridges": find_bridges(friends, community_of, set(scores), limits["bridge_count"]),
+    }
+
+
+def _bill_split_card(
+    rows: list[dict[str, Any]],
+    host_count: int,
+    hours: int,
+    rules: dict[str, Any],
+    promoter_ids: set[str],
+) -> dict[str, Any]:
+    """Build the bill-split card: one row per host, marking Promoters."""
+    table = [
+        [h["customer_id"], h["events"], h["distinct_friends"], h["repaid_total"], h["last_event"], "yes" if h["customer_id"] in promoter_ids else "no"]
+        for h in rows
+    ]
+    return {
+        "title": "Bill-split hosts",
+        "subtitle": f"Dining paid by card, repaid by {rules['min_friends']}+ people over PayMe within {hours} h",
+        "fields": {"Hosts found": host_count, "Dining categories": ", ".join(rules["dining_categories"])},
+        "table": {"columns": ["Host", "Bill splits", "Distinct friends", "Repaid (HKD)", "Last", "Promoter"], "rows": table},
     }
 
 
@@ -683,4 +789,6 @@ TOOLS = [
     compare_layers,
     validate_promoters_against_survey,
     inspect_promoter_graph,
+    save_shortlist,
+    list_shortlists,
 ]

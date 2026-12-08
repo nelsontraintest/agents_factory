@@ -21,6 +21,7 @@ def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ToolContext:
     """A tool context over temp artifacts and uploads, with graph.json kept in tmp."""
     config = copy.deepcopy(REAL_CONFIG)
     config["storage"]["output_folder"] = str(tmp_path / "promoter_finder")
+    config["storage"]["shortlist_db"] = str(tmp_path / "promoter_finder.db")
     monkeypatch.setattr(promoter_tools, "_load_config", lambda: config)
     return ToolContext(
         agent_id="promoter_finder",
@@ -197,6 +198,31 @@ def test_build_tree_backbone_and_referral_views(context: ToolContext) -> None:
     assert promoter_tools.build_tree(context, kind="referral")["error"]
 
 
+def test_shortlist_save_replace_and_list_round_trip(context: ToolContext) -> None:
+    """A name saved twice keeps only the second list; the CSV holds score and community."""
+    first = promoter_tools.save_shortlist(context, "dinner hosts", ["C0033", "C0025"], "Host dinners")
+    second = promoter_tools.save_shortlist(context, "dinner hosts", ["C0001", " C0001 "], "Referral pilot")
+    promoter_tools.save_shortlist(context, "untapped", ["C0041"], "Circle with no promoter")
+
+    listed = {item["name"]: item for item in promoter_tools.list_shortlists()["shortlists"]}
+
+    assert (first["count"], second["count"]) == (2, 1)
+    assert listed["dinner hosts"]["customer_ids"] == ["C0001"]
+    assert listed["dinner hosts"]["reason"] == "Referral pilot"
+    assert listed["untapped"]["count"] == 1
+    assert _artifact(context, second["csv_url"]) == (
+        "id,promoter_score,community,reason\nC0001,0.8065,COMM-01,Referral pilot\n"
+    )
+
+
+def test_shortlist_with_an_unknown_id_saves_nothing(context: ToolContext) -> None:
+    """An ID that is not a customer in the graph rejects the whole shortlist."""
+    result = promoter_tools.save_shortlist(context, "typo", ["C0033", "C9999"], "x")
+
+    assert "C9999" in result["error"]
+    assert promoter_tools.list_shortlists()["count"] == 0
+
+
 def test_compare_layers_combined_matches_the_promoter_ranking(context: ToolContext) -> None:
     """The combined layer reproduces find_promoters; overlaps cover the three pairs."""
     layers = promoter_tools.compare_layers(context, top_n=5)
@@ -205,3 +231,6 @@ def test_compare_layers_combined_matches_the_promoter_ranking(context: ToolConte
     assert layers["top"]["combined"] == [row["customer_id"] for row in promoters]
     assert set(layers["jaccard_overlap"]) == {"card vs payme", "card vs combined", "payme vs combined"}
     assert all(len(ids) == 5 for ids in layers["top"].values())
+    # Two lists of 5 sharing k customers have 10 - k customers in either list.
+    for pair, shared in layers["shared_in_top_n"].items():
+        assert layers["jaccard_overlap"][pair] == round(shared / (10 - shared), 4)

@@ -103,6 +103,7 @@ storage:
   output_folder: "output/promoter_finder"   # Built graph data; not served by the Playground
   graph_json_name: "graph.json"             # Nodes, edges, scores, and build report
   sample_folder: "agents/promoter_finder/sample_data"  # Used when no customers.csv was uploaded
+  shortlist_db: "output/promoter_finder.db"  # Saved shortlists (SQLite)
 
 sample_data:                    # Settings for make_sample_data.py (rerun it to rewrite sample_data/)
   random_seed: 7

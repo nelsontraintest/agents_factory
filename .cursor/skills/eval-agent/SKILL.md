@@ -24,7 +24,10 @@ cases:
   `reply_contains`. Unknown keys and tool names the agent lacks fail before any model call.
 - Keep prompts read-only. List every tool that writes real data in `blocked_tools`:
   the model still sees it, but a stand-in runs that writes nothing, and calling it fails
-  the case. Memory, artifacts, and the sandbox already use a throwaway folder per run.
+  the case. Memory, artifacts, uploads, and the sandbox already use a throwaway folder
+  per run, so an agent that reads `tool_context.uploads_folder` sees no uploads.
+- An agent that reads its own data file under `output/` (a database or built graph)
+  needs that file before the run. Say how to create it in the evals.yaml header.
 - Assert facts from the real data or tool output (a count, a name, a URL), not phrasing.
   Avoid checks that drift with today's date.
 

@@ -35,6 +35,7 @@ Turn a rough idea into a crisp `agents/<agent_id>/project_brief.md` before writi
 
 ## Storage & Memory
 - Local data (if any): `<output/<agent_id>_data.json or SQLite table>`
+- User uploads (if any): `<files the user sends with Upload, read from tool_context.uploads_folder>`
 - Session state (`tool_context.state`): <what to keep for the length of one chat, or none>
 - Builtin tools: `builtin_tools: [memory]` / `[memory, python_sandbox]` / `[]` (what to remember)
 

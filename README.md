@@ -51,10 +51,13 @@ overwrites a file, so rerunning it is safe.
   without restarting the server.
 - Sessions: start a new one or reopen an old one, with its replies, cards, and traces
   restored.
+- An **Upload** button next to the chat box that sends data files (CSV, TSV, JSON,
+  TXT, up to 50 MB) to the selected agent. Uploads belong to the agent, not the chat,
+  so every session can read them.
 - A side panel with four tabs. **Traces** shows every tool call with its arguments,
   result, duration, and success. **State** shows the session scratchpad. **Artifacts**
-  lists the files tools saved, with images shown inline. **Memory** lists saved facts,
-  which you can add or delete.
+  lists the agent's uploads (with delete) and the files tools saved in this session,
+  with images shown inline. **Memory** lists saved facts, which you can add or delete.
 
 ### Design your app: project briefs
 
@@ -73,6 +76,10 @@ SQLite and local files stand in for Firestore and Cloud Storage.
 - Files: a tool calls `tool_context.save_artifact(filename, data)` to write
   `output/artifacts/<agent>/<session>/<file>`, which the Playground serves under
   `/artifacts/`.
+- Uploads: files sent with the Upload button land in `output/uploads/<agent>/`. A tool
+  reads them from `tool_context.uploads_folder` (`tool_context.list_uploads()` lists
+  them). The API is `POST /api/uploads/<agent>?filename=x.csv` with the file as the
+  request body, `GET /api/uploads/<agent>`, and `DELETE /api/uploads/<agent>/<file>`.
 
 ### Add tools and call external APIs
 
@@ -137,8 +144,10 @@ These lab steps depend on Google Cloud services and have no local version in thi
   travel notes, and memory.
 - **Banyan Research Librarian** (`banyan_research`): answers Asia economics questions
   from a local library of *Under the Banyan Tree* captions, with episode citations.
-- **Promoter Finder** (`promoter_finder`): ranks likely promoters on a demo bank
-  knowledge graph, with communities, bridges, survey overlap, and the Python sandbox.
+- **Promoter Finder** (`promoter_finder`): builds a Friend-Zone graph from uploaded
+  PayMe and credit-card CSVs (or committed sample data) and finds likely promoters with
+  centralities, communities, predicted ties, trees, bill-split hosts, and layer
+  comparison; saves picked customers as shortlists.
 - **TMD Maturity Reminder** (`tmd_reminder`): a relationship manager's book of time
   deposits, upcoming maturities, and renewal scripts.
 
@@ -171,6 +180,22 @@ Optional daily sync with cron:
 0 8 * * * cd "/absolute/path/to/1st agent" && .venv/bin/python scripts/sync_banyan.py --max-new 5
 ```
 
+## Promoter Finder
+
+Ask the agent "What data should I upload?" to see the files it reads (`customers.csv`
+plus `payme_transfers.csv` and/or `card_transactions.csv`, optional `households.csv`
+and `survey.csv`) with template CSVs. Upload them, then ask it to build the graph; it
+reports any data issues with row numbers before building. Until you upload a
+`customers.csv`, it uses the sample data in `agents/promoter_finder/sample_data/`,
+which this command rewrites (seeded, same files every run):
+
+```bash
+.venv/bin/python -m agents.promoter_finder.make_sample_data
+```
+
+Its evals read `output/promoter_finder/graph.json`, so build the graph from the sample
+data before running them.
+
 ## Run the tests
 
 ```bash
@@ -185,12 +210,16 @@ python -m pytest
   `agents/<agent_id>/agent.yaml`
 - Per-agent eval cases: `agents/<agent_id>/evals.yaml`
 - Banyan playlist, chunking, and search settings: `agents/banyan_research/config.yaml`
+- Promoter Finder datasets, scoring, and analysis settings:
+  `agents/promoter_finder/config.yaml`
 
 ## Where runtime data is saved
 
 - Chats with traces and cards, session state, and memories: `output/factory.db`
 - Files tools save per session: `output/artifacts/<agent>/<session>/`
+- Files you upload per agent: `output/uploads/<agent>/`
 - Sandbox working folders: `output/sandbox/<agent>/<session>/`
 - Eval reports: `output/evals/<agent>_<UTC time>.json`
 - Agent data: `output/banyan_tree.db`, `output/tmd_reminder.db`,
-  `output/artifacts/promoter_finder/`, and `output/weather_helper_notes.json`
+  `output/promoter_finder/graph.json`, `output/promoter_finder.db` (shortlists), and
+  `output/weather_helper_notes.json`
