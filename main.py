@@ -17,6 +17,7 @@ from app.models import FactoryServices
 from app.ollama_client import OllamaClient
 from app.playground_server import PlaygroundServer
 from app.python_sandbox import PythonSandbox
+from app.upload_store import UploadStore
 
 
 def build_services(config: dict) -> FactoryServices:
@@ -27,6 +28,11 @@ def build_services(config: dict) -> FactoryServices:
     artifact_store = ArtifactStore(
         root_folder=PROJECT_ROOT / config["storage"]["artifacts_folder"],
         url_prefix=config["storage"]["artifacts_url"],
+    )
+    upload_store = UploadStore(
+        root_folder=PROJECT_ROOT / config["storage"]["uploads_folder"],
+        max_bytes=config["uploads"]["max_bytes"],
+        allowed_extensions=config["uploads"]["allowed_extensions"],
     )
     ollama_client = OllamaClient(
         base_url=config["ollama"]["base_url"],
@@ -49,6 +55,7 @@ def build_services(config: dict) -> FactoryServices:
         ollama_client=ollama_client,
         memory_store=memory_store,
         artifact_store=artifact_store,
+        upload_store=upload_store,
         max_tool_steps=config["agent"]["max_tool_steps"],
         max_history_messages=config["agent"]["max_history_messages"],
     )
@@ -58,6 +65,7 @@ def build_services(config: dict) -> FactoryServices:
         memory_store=memory_store,
         ollama_client=ollama_client,
         artifact_store=artifact_store,
+        upload_store=upload_store,
     )
 
 

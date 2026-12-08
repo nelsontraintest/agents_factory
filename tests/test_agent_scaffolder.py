@@ -13,6 +13,7 @@ from app.evaluator import load_eval_suite
 from app.memory_store import MemoryStore
 from app.models import ToolContext
 from app.python_sandbox import PythonSandbox
+from app.upload_store import UploadStore
 
 # Same templates as settings.yaml, but agents land in a folder whose package name
 # cannot clash with the real `agents` package already imported by other tests.
@@ -80,7 +81,13 @@ def test_scaffold_creates_an_agent_that_loads_and_runs(tmp_path: Path) -> None:
     ]
     assert tools["count_words"]("to be or not to be")["word_count"] == 6
 
-    context = ToolContext("demo_helper", "s1", {}, ArtifactStore(tmp_path, "/a"))
+    context = ToolContext(
+        "demo_helper",
+        "s1",
+        {},
+        ArtifactStore(tmp_path / "artifacts", "/a"),
+        UploadStore(tmp_path / "uploads", 1000, [".csv"]),
+    )
     tools["add_session_note"]("Buy milk", context)
     assert context.state == {"notes": ["Buy milk"]}
 

@@ -6,6 +6,7 @@ from typing import Optional
 from app.artifact_store import ArtifactStore
 from app.models import ToolContext
 from app.tool_registry import ToolRegistry
+from app.upload_store import UploadStore
 
 
 def add_numbers(left: int, right: int = 1) -> dict[str, int]:
@@ -46,7 +47,8 @@ def test_execute_injects_context_only_into_tools_that_ask(tmp_path: Path) -> Non
         agent_id="notes_bot",
         session_id="sess-7",
         state={},
-        artifacts=ArtifactStore(tmp_path, "/artifacts"),
+        artifacts=ArtifactStore(tmp_path / "artifacts", "/artifacts"),
+        uploads=UploadStore(tmp_path / "uploads", 1000, [".csv"]),
     )
     registry = ToolRegistry([tag_notes, add_numbers])
 

@@ -578,6 +578,8 @@
 
       <div class="composer">
         <textarea id="prompt-input" rows="1" placeholder="Ask the lab anything... (Enter to send)"></textarea>
+        <input id="upload-input" type="file" multiple hidden />
+        <button id="upload-btn" title="Upload data files this agent can read in every chat">Upload</button>
         <button id="send-btn" class="primary">Expose</button>
       </div>
     </div>
@@ -617,6 +619,7 @@
       traces: [],
       sessionState: {},
       artifacts: [],
+      uploads: [],
       sending: false,
     };
 
@@ -641,6 +644,8 @@
       examples: document.getElementById("examples"),
       promptInput: document.getElementById("prompt-input"),
       sendBtn: document.getElementById("send-btn"),
+      uploadInput: document.getElementById("upload-input"),
+      uploadBtn: document.getElementById("upload-btn"),
       panelTraces: document.getElementById("panel-traces"),
       panelState: document.getElementById("panel-state"),
       panelArtifacts: document.getElementById("panel-artifacts"),
@@ -723,8 +728,9 @@
       renderTools(agent.tools || []);
       renderExamples(agent.example_prompts || []);
       renderEmptyChat();
+      state.uploads = [];
       showSessionPanels([], {}, []);
-      await Promise.all([loadSessions(), loadMemories()]);
+      await Promise.all([loadSessions(), loadMemories(), loadUploads()]);
     }
 
     function showSessionPanels(traces, sessionState, artifacts) {
@@ -895,19 +901,71 @@
     }
 
     function renderArtifacts() {
-      if (state.artifacts.length === 0) {
-        el.panelArtifacts.innerHTML = '<div class="empty">No files saved in this session yet.</div>';
-        return;
-      }
-      el.panelArtifacts.innerHTML = state.artifacts.map(a => `
-        <div class="artifact-item">
-          <div class="trace-head">
-            <a class="tool-name" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(a.filename)}</a>
-            <span class="badge">${formatBytes(a.size_bytes)}</span>
+      const uploads = state.uploads.length === 0
+        ? '<div class="empty">No uploads yet. Use Upload under the chat box; every chat with this agent can read them.</div>'
+        : state.uploads.map(u => `
+          <div class="artifact-item memory-item">
+            <span><span class="tool-name">${escapeHtml(u.filename)}</span> <span class="badge">${formatBytes(u.size_bytes)}</span></span>
+            <button class="memory-del" data-upload="${escapeHtml(u.filename)}" title="Delete this upload">×</button>
           </div>
-          ${IMAGE_FILE.test(a.filename) ? `<img src="${escapeHtml(a.url)}" alt="${escapeHtml(a.filename)}" />` : ""}
-        </div>
-      `).join("");
+        `).join("");
+      const files = state.artifacts.length === 0
+        ? '<div class="empty">No files saved in this session yet.</div>'
+        : state.artifacts.map(a => `
+          <div class="artifact-item">
+            <div class="trace-head">
+              <a class="tool-name" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(a.filename)}</a>
+              <span class="badge">${formatBytes(a.size_bytes)}</span>
+            </div>
+            ${IMAGE_FILE.test(a.filename) ? `<img src="${escapeHtml(a.url)}" alt="${escapeHtml(a.filename)}" />` : ""}
+          </div>
+        `).join("");
+      el.panelArtifacts.innerHTML =
+        `<h2>Uploads · all chats</h2>${uploads}<h2 style="margin-top: 14px;">This session</h2>${files}`;
+      for (const btn of el.panelArtifacts.querySelectorAll("[data-upload]")) {
+        btn.onclick = () => deleteUpload(btn.dataset.upload);
+      }
+    }
+
+    async function loadUploads() {
+      if (!state.activeAgent) return;
+      const res = await fetch(`/api/uploads/${state.activeAgent.agent_id}`);
+      const data = await res.json();
+      state.uploads = data.uploads || [];
+      el.uploadInput.accept = (data.allowed_extensions || []).join(",");
+      renderArtifacts();
+    }
+
+    async function uploadFiles(files) {
+      if (!state.activeAgent) return;
+      for (const file of files) {
+        const url = `/api/uploads/${state.activeAgent.agent_id}?filename=${encodeURIComponent(file.name)}`;
+        const res = await fetch(url, { method: "POST", body: file });
+        const data = await res.json();
+        if (!res.ok) {
+          appendMessage("error", `Upload failed for ${file.name}: ${data.detail || res.status}`);
+          continue;
+        }
+        state.uploads = data.uploads;
+      }
+      el.uploadInput.value = "";
+      renderArtifacts();
+      showTab("artifacts");
+    }
+
+    async function deleteUpload(filename) {
+      const url = `/api/uploads/${state.activeAgent.agent_id}/${encodeURIComponent(filename)}`;
+      const res = await fetch(url, { method: "DELETE" });
+      const data = await res.json();
+      state.uploads = data.uploads || [];
+      renderArtifacts();
+    }
+
+    function showTab(tab) {
+      for (const other of PANEL_TABS) {
+        document.getElementById(`tab-${other}`).classList.toggle("active", other === tab);
+        document.getElementById(`panel-${other}`).style.display = other === tab ? "block" : "none";
+      }
     }
 
     function formatBytes(size) {
@@ -1019,14 +1077,11 @@
       }
     });
     for (const tab of PANEL_TABS) {
-      document.getElementById(`tab-${tab}`).onclick = () => {
-        for (const other of PANEL_TABS) {
-          document.getElementById(`tab-${other}`).classList.toggle("active", other === tab);
-          document.getElementById(`panel-${other}`).style.display = other === tab ? "block" : "none";
-        }
-      };
+      document.getElementById(`tab-${tab}`).onclick = () => showTab(tab);
     }
     el.memoryAddBtn.onclick = addMemory;
+    el.uploadBtn.onclick = () => el.uploadInput.click();
+    el.uploadInput.onchange = () => uploadFiles(Array.from(el.uploadInput.files));
 
     loadInitialData();
   </script>

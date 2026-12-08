@@ -51,6 +51,11 @@ def add_to_cart(item: str, tool_context: ToolContext) -> dict:
 - `tool_context.save_artifact(filename, data)`: writes bytes or text to
   `output/artifacts/<agent>/<session>/` and returns `{"filename", "url", "size_bytes"}`.
   Images (png, jpg, gif, webp, svg) show inline in the Artifacts tab.
+- `tool_context.uploads_folder`: the folder of files the user sent with the Playground
+  **Upload** button, `output/uploads/<agent>/`. It belongs to the agent, not the chat,
+  so every session reads the same files; treat it as the user's data store.
+  `tool_context.list_uploads()` returns `{"filename", "size_bytes", "modified_at"}` per
+  file. Evals point it at an empty throwaway folder.
 
 ## Optional Rich UI Card
 

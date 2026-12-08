@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.artifact_store import ArtifactStore
+from app.upload_store import UploadStore
 
 
 @dataclass
@@ -30,10 +31,20 @@ class ToolContext:
     session_id: str
     state: dict[str, Any]
     artifacts: ArtifactStore
+    uploads: UploadStore
 
     def save_artifact(self, filename: str, data: bytes | str) -> dict[str, Any]:
         """Save a file for this session and return its filename, url, and size_bytes."""
         return self.artifacts.save(self.agent_id, self.session_id, filename, data)
+
+    @property
+    def uploads_folder(self) -> Path:
+        """Return the folder of files the user uploaded for this agent (all chats)."""
+        return self.uploads.folder_for(self.agent_id)
+
+    def list_uploads(self) -> list[dict[str, Any]]:
+        """Return this agent's uploaded files with filename, size_bytes, modified_at."""
+        return self.uploads.list_files(self.agent_id)
 
 
 @dataclass
@@ -67,3 +78,4 @@ class FactoryServices:
     memory_store: Any
     ollama_client: Any
     artifact_store: Any
+    upload_store: Any

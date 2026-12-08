@@ -4,7 +4,7 @@ Run from the project root:
   .venv/bin/python scripts/eval_agent.py weather_helper
   .venv/bin/python scripts/eval_agent.py --all --model qwen3.8:latest
 
-Every run uses a throwaway database, artifacts folder, and sandbox folder, so
+Every run uses a throwaway database, artifacts, uploads, and sandbox folder, so
 output/factory.db is never touched. Exits with code 1 if any case fails.
 """
 
@@ -79,6 +79,7 @@ def _with_temp_storage(config: dict, temp_folder: Path) -> dict:
     eval_config = copy.deepcopy(config)
     eval_config["storage"]["database_file"] = str(temp_folder / "factory.db")
     eval_config["storage"]["artifacts_folder"] = str(temp_folder / "artifacts")
+    eval_config["storage"]["uploads_folder"] = str(temp_folder / "uploads")
     eval_config["sandbox"]["working_folder"] = str(temp_folder / "sandbox")
     return eval_config
 

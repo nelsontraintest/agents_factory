@@ -10,6 +10,7 @@ from app.artifact_store import ArtifactStore
 from app.evaluator import AgentEvaluator, EvalCase, EvalSuite, load_eval_suite
 from app.memory_store import MemoryStore
 from app.models import AgentSpec
+from app.upload_store import UploadStore
 
 SAVED_ORDERS: list[str] = []
 
@@ -71,6 +72,7 @@ def _evaluate(
         ollama_client=fake_ollama,
         memory_store=MemoryStore(tmp_path / "factory.db"),
         artifact_store=ArtifactStore(tmp_path / "artifacts", "/artifacts"),
+        upload_store=UploadStore(tmp_path / "uploads", 1000, [".csv"]),
         max_tool_steps=4,
         max_history_messages=10,
     )

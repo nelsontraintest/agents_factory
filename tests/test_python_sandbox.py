@@ -9,6 +9,7 @@ from app.artifact_store import ArtifactStore
 from app.builtin_tools import BuiltinTools
 from app.memory_store import MemoryStore
 from app.models import ToolContext
+from app.upload_store import UploadStore
 from app.python_sandbox import PythonSandbox
 from app.tool_registry import ToolRegistry
 
@@ -45,6 +46,7 @@ def test_run_python_tool_prints_fizzbuzz(tmp_path: Path) -> None:
         session_id="sess-1",
         state={},
         artifacts=ArtifactStore(tmp_path / "artifacts", "/artifacts"),
+        uploads=UploadStore(tmp_path / "uploads", 1000, [".csv"]),
     )
 
     schema = registry.build_ollama_schemas()[0]["function"]

@@ -51,13 +51,16 @@ class AgentLoader:
 
         return agents
 
+    def has_agent(self, agent_id: str) -> bool:
+        """Return whether agents/<agent_id>/ holds an agent config, without importing it."""
+        return (self._agents_folder / agent_id / self._agent_config_name).exists()
+
     def load_one(self, agent_id: str) -> AgentSpec:
         """Load a single agent by its folder name, or raise KeyError if missing."""
-        folder = self._agents_folder / agent_id
-        config_file = folder / self._agent_config_name
-        if not config_file.exists():
+        if not self.has_agent(agent_id):
             raise KeyError(f"Agent '{agent_id}' not found in {self._agents_folder}")
-        return self._load_folder(folder, config_file)
+        folder = self._agents_folder / agent_id
+        return self._load_folder(folder, folder / self._agent_config_name)
 
     def _load_folder(self, folder: Path, config_file: Path) -> AgentSpec:
         """Parse one agent's YAML config and collect its own plus builtin tools."""

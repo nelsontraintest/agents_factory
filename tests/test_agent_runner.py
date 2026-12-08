@@ -7,6 +7,7 @@ from app.agent_runner import AgentRunner
 from app.artifact_store import ArtifactStore
 from app.memory_store import MemoryStore
 from app.models import AgentSpec, ToolContext
+from app.upload_store import UploadStore
 
 
 class FakeOllamaClient:
@@ -83,6 +84,7 @@ def _make_runner(
         ollama_client=fake_ollama,
         memory_store=store,
         artifact_store=artifacts,
+        upload_store=UploadStore(tmp_path / "uploads", 1000, [".csv"]),
         max_tool_steps=4,
         max_history_messages=10,
     )

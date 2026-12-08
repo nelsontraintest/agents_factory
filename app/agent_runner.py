@@ -11,6 +11,7 @@ from app.memory_store import MemoryStore
 from app.models import AgentSpec, ToolCallTrace, ToolContext, TurnResult
 from app.ollama_client import OllamaClient
 from app.tool_registry import ToolRegistry
+from app.upload_store import UploadStore
 
 LOGGER = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ class AgentRunner:
         ollama_client: OllamaClient,
         memory_store: MemoryStore,
         artifact_store: ArtifactStore,
+        upload_store: UploadStore,
         max_tool_steps: int,
         max_history_messages: int,
     ) -> None:
@@ -30,6 +32,7 @@ class AgentRunner:
         self._ollama_client = ollama_client
         self._memory_store = memory_store
         self._artifact_store = artifact_store
+        self._upload_store = upload_store
         self._max_tool_steps = max_tool_steps
         self._max_history_messages = max_history_messages
 
@@ -50,6 +53,7 @@ class AgentRunner:
             session_id=session_id,
             state=self._memory_store.get_state(agent.agent_id, session_id),
             artifacts=self._artifact_store,
+            uploads=self._upload_store,
         )
         model_name = model_override or agent.model
 

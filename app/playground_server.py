@@ -4,7 +4,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -48,6 +48,7 @@ class PlaygroundServer:
         self._memory_store = services.memory_store
         self._ollama_client = services.ollama_client
         self._artifact_store = services.artifact_store
+        self._upload_store = services.upload_store
         self.api = FastAPI(title=app_name)
         self._register_routes()
 
@@ -87,6 +88,21 @@ class PlaygroundServer:
         self.api.add_api_route(
             "/api/memories/{memory_id}",
             self._delete_memory,
+            methods=["DELETE"],
+        )
+        self.api.add_api_route(
+            "/api/uploads/{agent_id}",
+            self._upload_file,
+            methods=["POST"],
+        )
+        self.api.add_api_route(
+            "/api/uploads/{agent_id}",
+            self._list_uploads,
+            methods=["GET"],
+        )
+        self.api.add_api_route(
+            "/api/uploads/{agent_id}/{filename}",
+            self._delete_upload,
             methods=["DELETE"],
         )
 
@@ -168,6 +184,45 @@ class PlaygroundServer:
         """Delete one saved memory by ID."""
         deleted = self._memory_store.delete_memory(memory_id)
         return {"deleted": deleted}
+
+    async def _upload_file(
+        self,
+        agent_id: str,
+        filename: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        """Save the raw request body as one of the agent's uploaded files."""
+        # The body is the file itself, so no multipart parser is needed.
+        self._require_agent(agent_id)
+        data = await request.body()
+        try:
+            saved = self._upload_store.save(agent_id, filename, data)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {"saved": saved, "uploads": self._upload_store.list_files(agent_id)}
+
+    def _list_uploads(self, agent_id: str) -> dict[str, Any]:
+        """Return the agent's uploaded files and the upload limits for the picker."""
+        self._require_agent(agent_id)
+        return {
+            "uploads": self._upload_store.list_files(agent_id),
+            "allowed_extensions": self._upload_store.allowed_extensions,
+            "max_bytes": self._upload_store.max_bytes,
+        }
+
+    def _delete_upload(self, agent_id: str, filename: str) -> dict[str, Any]:
+        """Delete one uploaded file and return the remaining uploads."""
+        self._require_agent(agent_id)
+        try:
+            deleted = self._upload_store.delete(agent_id, filename)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {"deleted": deleted, "uploads": self._upload_store.list_files(agent_id)}
+
+    def _require_agent(self, agent_id: str) -> None:
+        """Answer 404 unless agent_id names an agent folder."""
+        if not self._loader.has_agent(agent_id):
+            raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found.")
 
     def _serialize_agent(self, agent: AgentSpec) -> dict[str, Any]:
         """Convert an AgentSpec into JSON-friendly metadata for the Playground UI."""

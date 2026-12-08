@@ -26,6 +26,11 @@ storage:
   database_file: "output/factory.db"  # SQLite file for sessions, session state, and memory (auto-created)
   artifacts_folder: "output/artifacts"  # Files tools save, one subfolder per agent and session
   artifacts_url: "/artifacts"           # URL path where the Playground serves artifacts_folder
+  uploads_folder: "output/uploads"      # Files the user uploads, one subfolder per agent, shared by its chats
+
+uploads:
+  max_bytes: 52428800             # Largest file the Upload button accepts, bytes (50 MB)
+  allowed_extensions: [".csv", ".tsv", ".json", ".txt"]  # File types an upload may have
 
 sandbox:                          # python_sandbox builtin: convenience isolation, not security
   working_folder: "output/sandbox"  # Per-session working folders: <folder>/<agent>/<session>/
