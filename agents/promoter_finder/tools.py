@@ -1,8 +1,11 @@
 """Tools for the Promoter Finder knowledge-graph agent."""
 
 from dataclasses import asdict
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
+
+import networkx as nx
 
 from agents.promoter_finder.datasets import (
     DatasetSpec,
@@ -14,17 +17,22 @@ from agents.promoter_finder.promoter_kg import (
     GraphSettings,
     PromoterGraph,
     build_promoter_graph,
+    compare_layer_rankings,
     friend_digraph,
     friend_graph,
 )
 from agents.promoter_finder.promoter_metrics import (
     CENTRALITIES,
     COMMUNITY_METHODS,
+    backbone_tree,
+    bill_split_hosts,
     community_labels,
     find_bridges,
     find_communities,
     modularity,
+    predict_links,
     rank_centralities,
+    referral_tree,
     summarize_communities,
     survey_overlap,
     weighted_pagerank,
@@ -220,6 +228,136 @@ def detect_communities(tool_context: ToolContext, method: str = "louvain") -> di
     return {**result, "card": card}
 
 
+def predict_relationships(
+    tool_context: ToolContext,
+    customer_id: str = "",
+    top_n: int = 10,
+) -> dict[str, Any]:
+    """Suggest likely missing ties: people not linked yet who share friends.
+
+    Scores pairs by Adamic-Adar, Jaccard, and resource allocation on the Friend-Zone
+    graph (customers and External people). Give customer_id for one customer's
+    suggestions, or leave it empty for the top pairs overall. A pair with exactly one
+    Promoter names the other side as a referral target.
+    """
+    graph = _load_graph(tool_context)
+    focus = customer_id.strip() or None
+    if focus and focus not in graph.scores:
+        return {"error": f"Customer '{focus}' is not in the graph."}
+    pairs = predict_links(friend_graph(graph.graph), focus, graph.promoter_ids(), _clamp_top_n(top_n))
+    rows = [
+        [*p["pair"], p["adamic_adar"], p["jaccard"], p["resource_allocation"], len(p["common_friends"]), p["referral_target"] or ""]
+        for p in pairs
+    ]
+    return {
+        "status": "ok",
+        "customer_id": focus,
+        "pairs": pairs,
+        "referral_targets": [p["referral_target"] for p in pairs if p["referral_target"]],
+        "card": {
+            "title": f"Predicted ties · {focus or 'all customers'}",
+            "subtitle": "Unlinked pairs ranked by Adamic-Adar (shared friends, rare friends count more)",
+            "table": {
+                "columns": ["Person A", "Person B", "Adamic-Adar", "Jaccard", "Resource alloc.", "Common friends", "Referral target"],
+                "rows": rows,
+            },
+        },
+    }
+
+
+def build_tree(
+    tool_context: ToolContext,
+    kind: str = "backbone",
+    customer_id: str = "",
+    hops: int = 2,
+) -> dict[str, Any]:
+    """Show a tree view of the Friend-Zone graph.
+
+    kind='backbone': the strongest-tie skeleton (maximum spanning tree) and its hubs.
+    kind='referral': everyone customer_id reaches within hops (max 3) along strongest
+    ties, split into HSBC customers and External people, with non-Promoters in reach.
+    """
+    choice = kind.strip().lower() or "backbone"
+    if choice not in ("backbone", "referral"):
+        return {"error": "kind must be 'backbone' or 'referral'."}
+    graph = _load_graph(tool_context)
+    friends = friend_graph(graph.graph)
+    if choice == "backbone":
+        return _backbone_result(tool_context, graph, friends)
+    root = customer_id.strip()
+    if root not in graph.scores:
+        return {"error": "kind='referral' needs the customer_id of a customer in the graph."}
+    return _referral_result(tool_context, graph, friends, root, hops)
+
+
+def find_bill_split_hosts(
+    tool_context: ToolContext,
+    window_hours: int = 6,
+    top_n: int = 10,
+) -> dict[str, Any]:
+    """Find customers who host group meals and get paid back by friends over PayMe.
+
+    A bill split is a dining card payment followed within window_hours by PayMe
+    transfers to the payer from 2+ different people. Ranks hosts by bill splits, then
+    by distinct friends who paid them back.
+    """
+    config = _load_config()
+    rules = config["bill_split"]
+    hours = max(1, min(int(window_hours), int(rules["max_window_hours"])))
+    graph = _load_graph(tool_context)
+    _, data = _load_source(graph.meta["source"], tool_context, config)
+    if not {"card_transactions", "payme_transfers"} <= set(data.tables):
+        return {"error": "Bill splits need both card_transactions.csv and payme_transfers.csv."}
+    hosts = bill_split_hosts(
+        data.tables["card_transactions"], data.tables["payme_transfers"],
+        rules["dining_categories"], timedelta(hours=hours), int(rules["min_friends"]),
+    )
+    rows = hosts[: _clamp_top_n(top_n)]
+    table = [
+        [h["customer_id"], h["events"], h["distinct_friends"], h["repaid_total"], h["last_event"], "yes" if graph.scores[h["customer_id"]]["is_promoter"] else "no"]
+        for h in rows
+    ]
+    return {
+        "status": "ok",
+        "window_hours": hours,
+        "host_count": len(hosts),
+        "hosts": rows,
+        "card": {
+            "title": "Bill-split hosts",
+            "subtitle": f"Dining paid by card, repaid by {rules['min_friends']}+ people over PayMe within {hours} h",
+            "fields": {"Hosts found": len(hosts), "Dining categories": ", ".join(rules["dining_categories"])},
+            "table": {"columns": ["Host", "Bill splits", "Distinct friends", "Repaid (HKD)", "Last", "Promoter"], "rows": table},
+        },
+    }
+
+
+def compare_layers(tool_context: ToolContext, top_n: int = 10) -> dict[str, Any]:
+    """Compare promoter rankings built from card ties only, PayMe only, and all combined.
+
+    The card layer uses shared merchants and households. Returns the top N per layer,
+    how much each pair of top-N lists overlaps (Jaccard, 0 to 1), and customers who are
+    top N in one layer only.
+    """
+    limit = _clamp_top_n(top_n)
+    graph = _load_graph(tool_context)
+    result = compare_layer_rankings(graph.graph, _settings(_load_config()), limit)
+    top = result["top"]
+    rows = [[rank + 1, *(ids[rank] if rank < len(ids) else "" for ids in top.values())] for rank in range(limit)]
+    fields = {f"Overlap {pair}": value for pair, value in result["jaccard_overlap"].items()}
+    fields.update({f"Only in {layer}": ", ".join(ids) or "none" for layer, ids in result["unique"].items()})
+    return {
+        "status": "ok",
+        "top_n": limit,
+        **result,
+        "card": {
+            "title": "Promoter ranking by layer",
+            "subtitle": f"Top {limit} per layer · overlap = shared / combined customers",
+            "fields": fields,
+            "table": {"columns": ["Rank", *top], "rows": rows},
+        },
+    }
+
+
 def validate_promoters_against_survey(tool_context: ToolContext) -> dict[str, Any]:
     """Check graph Promoters against survey.csv NPS Promoters (9-10): precision, recall."""
     graph = _load_graph(tool_context)
@@ -308,16 +446,20 @@ def _load_source(
     return choice, load_datasets(folder, specs)
 
 
-def _build_and_save(source_name: str, data: LoadedDatasets, config: dict[str, Any]) -> PromoterGraph:
-    """Build and score the graph from loaded data and save it as graph.json."""
+def _settings(config: dict[str, Any]) -> GraphSettings:
+    """Collect the graph-building and scoring settings from config.yaml."""
     scoring = config["scoring"]
-    settings = GraphSettings(
+    return GraphSettings(
         **config["graph"],
         centrality_weight=float(scoring["centrality_weight"]),
         quality_weight=float(scoring["quality_weight"]),
         promoter_threshold=float(scoring["promoter_threshold"]),
     )
-    graph = build_promoter_graph(data, settings, source_name)
+
+
+def _build_and_save(source_name: str, data: LoadedDatasets, config: dict[str, Any]) -> PromoterGraph:
+    """Build and score the graph from loaded data and save it as graph.json."""
+    graph = build_promoter_graph(data, _settings(config), source_name)
     graph.save(_graph_file(config))
     return graph
 
@@ -378,15 +520,91 @@ def _save_view(
     color_by: str = "role",
     values: dict[str, Any] | None = None,
     focus_id: str = "",
+    edges: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Render a graph view, coloured by `values` per node if given, as a chat artifact."""
-    nodes, edges = graph.view_payload(node_ids)
+    """Render a graph view as a chat artifact: colour by `values`, draw `edges` if given."""
+    nodes, graph_edges = graph.view_payload(node_ids)
+    edges = graph_edges if edges is None else edges
     if values is not None:
         for node in nodes:
             node[color_by] = values.get(node["id"])
     subtitle = f"Graph from {graph.meta['source']} data · built {graph.meta['built_at']}"
     page = render_graph_html(nodes, edges, color_by, title, subtitle, table, focus_id)
     return tool_context.save_artifact(filename, page)["url"]
+
+
+def _backbone_result(tool_context: ToolContext, graph: PromoterGraph, friends: nx.Graph) -> dict[str, Any]:
+    """Build the strongest-tie backbone, list its hubs, and save its view."""
+    tree = backbone_tree(friends)
+    by_degree = sorted(tree.degree(), key=lambda item: (-item[1], item[0]))
+    hubs = [
+        {"id": node, "node_type": graph.graph.nodes[node]["node_type"], "tree_degree": degree, "is_promoter": node in graph.promoter_ids()}
+        for node, degree in by_degree[: _clamp_top_n(_load_config()["scoring"]["default_top_n"])]
+    ]
+    table = {
+        "columns": ["Hub", "Type", "Tree links", "Promoter"],
+        "rows": [[h["id"], h["node_type"], h["tree_degree"], "yes" if h["is_promoter"] else "no"] for h in hubs],
+    }
+    edges = [_tree_edge(left, right, data["weight"], "BACKBONE") for left, right, data in tree.edges(data=True)]
+    url = _save_view(tool_context, graph, set(tree), "tree_backbone.html", "Strongest-tie backbone", table, edges=edges)
+    return {
+        "status": "ok",
+        "kind": "backbone",
+        "tree_edges": tree.number_of_edges(),
+        "components": nx.number_connected_components(tree),
+        "hubs": hubs,
+        "view_url": url,
+        "card": {"title": "Strongest-tie backbone", "subtitle": "Maximum spanning tree on tie strength", "fields": {"Open view": url}, "table": table},
+    }
+
+
+def _referral_result(
+    tool_context: ToolContext,
+    graph: PromoterGraph,
+    friends: nx.Graph,
+    root: str,
+    hops: int,
+) -> dict[str, Any]:
+    """Build the referral tree from root, count reach per hop, and save its view."""
+    limit = max(1, min(int(hops), int(_load_config()["trees"]["max_hops"])))
+    tree = referral_tree(friends, root, limit)
+    by_hop = []
+    for hop in range(1, limit + 1):
+        reached = [node for node, info in tree.items() if info["hop"] == hop]
+        customers = sum(node in graph.scores for node in reached)
+        by_hop.append({"hop": hop, "customers": customers, "external": len(reached) - customers})
+    targets = sorted(n for n in tree if n != root and n in graph.scores and not graph.scores[n]["is_promoter"])
+    table = {"columns": ["Hop", "HSBC customers", "External"], "rows": [[r["hop"], r["customers"], r["external"]] for r in by_hop]}
+    edges = [
+        _tree_edge(info["parent"], node, friends[node][info["parent"]]["weight"], "REFERRAL")
+        for node, info in tree.items()
+        if info["parent"]
+    ]
+    hop_of = {node: info["hop"] for node, info in tree.items()}
+    url = _save_view(
+        tool_context, graph, set(tree), f"tree_referral_{root}.html", f"Referral reach of {root}",
+        table, color_by="hop", values=hop_of, focus_id=root, edges=edges,
+    )
+    return {
+        "status": "ok",
+        "kind": "referral",
+        "customer_id": root,
+        "hops": limit,
+        "reach_by_hop": by_hop,
+        "non_promoter_customers_in_reach": targets,
+        "view_url": url,
+        "card": {
+            "title": f"Referral reach · {root}",
+            "subtitle": f"Within {limit} hops along strongest ties",
+            "fields": {"Non-Promoter customers in reach": len(targets), "Open view": url},
+            "table": table,
+        },
+    }
+
+
+def _tree_edge(source: str, target: str, weight: float, edge_type: str) -> dict[str, Any]:
+    """Describe one tree edge for a graph view."""
+    return {"source": source, "target": target, "weight": weight, "layer": "friend_zone", "edge_type": edge_type}
 
 
 def _communities_card(result: dict[str, Any]) -> dict[str, Any]:
@@ -459,6 +677,10 @@ TOOLS = [
     explain_customer_promoter_score,
     compare_centralities,
     detect_communities,
+    predict_relationships,
+    build_tree,
+    find_bill_split_hosts,
+    compare_layers,
     validate_promoters_against_survey,
     inspect_promoter_graph,
 ]

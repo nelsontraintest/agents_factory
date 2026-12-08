@@ -1,5 +1,7 @@
-"""Graph analyses on the Friend-Zone graph: centralities, communities, bridges, survey."""
+"""Friend-Zone analyses: centralities, communities, links, trees, bill splits, survey."""
 
+from collections import defaultdict
+from datetime import timedelta
 from typing import Any, Callable, Iterable
 
 import networkx as nx
@@ -148,6 +150,99 @@ def summarize_communities(
     return rows
 
 
+def predict_links(
+    friends: nx.Graph,
+    focus: str | None,
+    promoter_ids: set[str],
+    top_n: int,
+) -> list[dict[str, Any]]:
+    """Score unlinked pairs that share friends; flag pairs with exactly one Promoter."""
+    pairs = _two_hop_pairs(friends, focus)
+    adamic_adar = {(u, v): score for u, v, score in nx.adamic_adar_index(friends, pairs)}
+    jaccard = {(u, v): score for u, v, score in nx.jaccard_coefficient(friends, pairs)}
+    allocation = {(u, v): score for u, v, score in nx.resource_allocation_index(friends, pairs)}
+    rows = []
+    for pair in pairs:
+        others = [node for node in pair if node not in promoter_ids]
+        rows.append(
+            {
+                "pair": list(pair),
+                "adamic_adar": round(adamic_adar[pair], 4),
+                "jaccard": round(jaccard[pair], 4),
+                "resource_allocation": round(allocation[pair], 4),
+                "common_friends": sorted(nx.common_neighbors(friends, *pair)),
+                "referral_target": others[0] if len(others) == 1 else None,
+            }
+        )
+    rows.sort(key=lambda row: (-row["adamic_adar"], -row["resource_allocation"], row["pair"]))
+    return rows[:top_n]
+
+
+def backbone_tree(friends: nx.Graph) -> nx.Graph:
+    """The strongest-tie skeleton: a maximum spanning tree (a forest if disconnected)."""
+    return nx.maximum_spanning_tree(friends, weight="weight")
+
+
+def referral_tree(friends: nx.Graph, root: str, hops: int) -> dict[str, dict[str, Any]]:
+    """Breadth-first tree from root up to `hops`; a node's parent is its strongest tie one hop closer."""
+    depth = nx.single_source_shortest_path_length(friends, root, cutoff=hops)
+    tree: dict[str, dict[str, Any]] = {root: {"hop": 0, "parent": None}}
+    for node, hop in depth.items():
+        if hop == 0:
+            continue
+        closer = [neighbor for neighbor in friends[node] if depth.get(neighbor) == hop - 1]
+        parent = min(closer, key=lambda neighbor: (friends[node][neighbor]["distance"], neighbor))
+        tree[node] = {"hop": hop, "parent": parent}
+    return tree
+
+
+def bill_split_hosts(
+    card_rows: list[dict[str, Any]],
+    payme_rows: list[dict[str, Any]],
+    dining_categories: list[str],
+    window: timedelta,
+    min_friends: int,
+) -> list[dict[str, Any]]:
+    """Rank hosts of dining bills repaid over PayMe by min_friends+ people within window."""
+    incoming: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for transfer in sorted(payme_rows, key=lambda row: row["timestamp"]):
+        incoming[transfer["receiver_id"]].append(transfer)
+    meals = sorted(
+        (row for row in card_rows if row["mcc_category"] in dining_categories),
+        key=lambda row: row["timestamp"],
+    )
+    used: set[str] = set()
+    hosts: dict[str, dict[str, Any]] = {}
+    for meal in meals:
+        # Each transfer repays at most one meal, so back-to-back meals do not double count.
+        end = meal["timestamp"] + window
+        repaid = [
+            transfer
+            for transfer in incoming[meal["customer_id"]]
+            if transfer["txn_id"] not in used and meal["timestamp"] <= transfer["timestamp"] <= end
+        ]
+        friends = {transfer["sender_id"] for transfer in repaid}
+        if len(friends) < min_friends:
+            continue
+        used |= {transfer["txn_id"] for transfer in repaid}
+        host = hosts.setdefault(meal["customer_id"], {"events": 0, "friends": set(), "repaid": 0.0})
+        host["events"] += 1
+        host["friends"] |= friends
+        host["repaid"] += sum(transfer["amount"] for transfer in repaid)
+        host["last_event"] = meal["timestamp"].date().isoformat()
+    rows = [
+        {
+            "customer_id": cid,
+            "events": host["events"],
+            "distinct_friends": len(host["friends"]),
+            "repaid_total": round(host["repaid"], 2),
+            "last_event": host["last_event"],
+        }
+        for cid, host in hosts.items()
+    ]
+    return sorted(rows, key=lambda row: (-row["events"], -row["distinct_friends"], row["customer_id"]))
+
+
 def survey_overlap(scores: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Compare graph Promoter labels with surveyed NPS Promoters (scores 9-10)."""
     surveyed = [row for row in scores.values() if row["nps_score"] is not None]
@@ -169,6 +264,17 @@ def survey_overlap(scores: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "false_positives": false_pos,
         "false_negatives": false_neg,
     }
+
+
+def _two_hop_pairs(friends: nx.Graph, focus: str | None) -> list[tuple[str, str]]:
+    """Unlinked pairs with a friend in common: all pairs, or only those with focus."""
+    pairs = set()
+    for node in [focus] if focus else friends:
+        for middle in friends[node]:
+            for other in friends[middle]:
+                if other != node and not friends.has_edge(node, other):
+                    pairs.add((node, other) if focus else tuple(sorted((node, other))))
+    return sorted(pairs)
 
 
 def _competition_ranks(values: dict[str, float], ids: list[str]) -> dict[str, int]:

@@ -163,3 +163,45 @@ def test_detect_communities_finds_the_low_engagement_circle_untapped(context: To
     assert set(untapped[0]["top_members"]) <= {f"C00{index}" for index in range(41, 49)}
     assert "community" in _artifact(context, result["view_url"])
     assert promoter_tools.detect_communities(context, method="magic")["error"]
+
+
+def test_bill_split_hosts_are_the_circle_hosts_and_respect_the_window(context: ToolContext) -> None:
+    """The five designed dinner hosts lead; C0014's 10-12 h repayments count only at 12 h."""
+    six = promoter_tools.find_bill_split_hosts(context, window_hours=6)
+    twelve = promoter_tools.find_bill_split_hosts(context, window_hours=12, top_n=25)
+
+    assert {host["customer_id"] for host in six["hosts"][:5]} == {"C0001", "C0009", "C0017", "C0025", "C0033"}
+    assert "C0014" not in {host["customer_id"] for host in six["hosts"]}
+    assert "C0014" in {host["customer_id"] for host in twelve["hosts"]}
+
+
+def test_predict_relationships_for_one_customer(context: ToolContext) -> None:
+    """Every suggested pair starts with the chosen customer and is not linked yet."""
+    result = promoter_tools.predict_relationships(context, customer_id="C0041", top_n=5)
+
+    assert len(result["pairs"]) == 5
+    assert all(pair["pair"][0] == "C0041" for pair in result["pairs"])
+    assert promoter_tools.predict_relationships(context, customer_id="C9999")["error"]
+
+
+def test_build_tree_backbone_and_referral_views(context: ToolContext) -> None:
+    """The backbone spans the people graph; referral reach is split by hop."""
+    backbone = promoter_tools.build_tree(context, kind="backbone")
+    referral = promoter_tools.build_tree(context, kind="referral", customer_id="C0033", hops=9)
+
+    assert backbone["tree_edges"] == 58 - backbone["components"]  # 48 customers + 10 External
+    assert referral["hops"] == 3
+    assert [row["hop"] for row in referral["reach_by_hop"]] == [1, 2, 3]
+    assert "C0033" not in referral["non_promoter_customers_in_reach"]
+    assert "REFERRAL" in _artifact(context, referral["view_url"])
+    assert promoter_tools.build_tree(context, kind="referral")["error"]
+
+
+def test_compare_layers_combined_matches_the_promoter_ranking(context: ToolContext) -> None:
+    """The combined layer reproduces find_promoters; overlaps cover the three pairs."""
+    layers = promoter_tools.compare_layers(context, top_n=5)
+    promoters = promoter_tools.find_promoters(context, top_n=5, min_quality=0.0)["promoters"]
+
+    assert layers["top"]["combined"] == [row["customer_id"] for row in promoters]
+    assert set(layers["jaccard_overlap"]) == {"card vs payme", "card vs combined", "payme vs combined"}
+    assert all(len(ids) == 5 for ids in layers["top"].values())

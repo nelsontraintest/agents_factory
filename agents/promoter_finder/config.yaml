@@ -78,6 +78,14 @@ scoring:
   default_top_n: 10             # Default number of rows to return
   hard_max_top_n: 25            # Safety cap for top_n requests
 
+bill_split:
+  dining_categories: ["restaurant", "food"]  # mcc_category values that count as a shared meal
+  min_friends: 2                # Distinct PayMe senders needed to call a meal a bill split
+  max_window_hours: 48          # Cap on window_hours
+
+trees:
+  max_hops: 3                   # Cap on hops for the referral tree
+
 communities:
   min_customers: 3              # Smaller groups (e.g. isolated customers) are counted, not listed
   bridge_count: 5               # Bridge customers returned by detect_communities

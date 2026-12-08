@@ -21,6 +21,12 @@ FRIEND_LAYER = "friend_zone"
 FRIEND_NODE_TYPES = ("Customer", "External")
 # These relationships have no direction, so they are stored once per pair.
 SYMMETRIC_EDGE_TYPES = ("SHARED_MERCHANT", "SAME_HOUSEHOLD")
+# Friend-zone edge types behind each ranking compared by compare_layers (None = all).
+RANKING_LAYERS: dict[str, tuple[str, ...] | None] = {
+    "card": ("SHARED_MERCHANT", "SAME_HOUSEHOLD"),
+    "payme": ("PAYME_TRANSFER",),
+    "combined": None,
+}
 
 
 @dataclass(frozen=True)
@@ -258,6 +264,29 @@ def promoter_scores(
             "is_promoter": score >= settings.promoter_threshold,
         }
     return rows
+
+
+def compare_layer_rankings(
+    graph: nx.MultiDiGraph,
+    settings: GraphSettings,
+    top_n: int,
+) -> dict[str, Any]:
+    """Rank promoters on each layer's ties; compare the top-N sets by Jaccard overlap."""
+    activity = _card_activity(graph)
+    top: dict[str, list[str]] = {}
+    for layer, edge_types in RANKING_LAYERS.items():
+        scores = promoter_scores(graph, friend_digraph(graph, edge_types), activity, settings)
+        top[layer] = sorted(scores, key=lambda cid: (-scores[cid]["promoter_score"], cid))[:top_n]
+    overlap = {}
+    for index, left in enumerate(RANKING_LAYERS):
+        for right in list(RANKING_LAYERS)[index + 1 :]:
+            shared, either = set(top[left]) & set(top[right]), set(top[left]) | set(top[right])
+            overlap[f"{left} vs {right}"] = round(len(shared) / len(either), 4) if either else 0.0
+    unique = {
+        layer: sorted(set(ids) - {cid for other, other_ids in top.items() if other != layer for cid in other_ids})
+        for layer, ids in top.items()
+    }
+    return {"top": top, "jaccard_overlap": overlap, "unique": unique}
 
 
 def customer_ids(graph: nx.MultiDiGraph) -> list[str]:
