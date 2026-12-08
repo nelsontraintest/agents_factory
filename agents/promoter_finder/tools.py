@@ -184,8 +184,15 @@ def find_bridge_customers(tool_context: ToolContext, top_n: int = 8) -> dict[str
 
 
 def validate_promoters_against_survey(tool_context: ToolContext) -> dict[str, Any]:
-    """Compare graph-inferred Promoters with the surveyed customers' NPS answers."""
-    report = survey_overlap(_load_graph(tool_context).scores)
+    """Check graph Promoters against survey.csv NPS Promoters (9-10): precision, recall."""
+    graph = _load_graph(tool_context)
+    if "survey" not in graph.meta["row_counts"]:
+        note = (
+            f"The {graph.meta['source']} data has no survey.csv, so there are no NPS answers "
+            "to validate against. Upload survey.csv (customer_id, nps_score) and rebuild."
+        )
+        return {"status": "no_survey", "note": note}
+    report = survey_overlap(graph.scores)
     return {
         "status": "ok",
         "report": report,

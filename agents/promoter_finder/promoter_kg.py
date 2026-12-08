@@ -161,17 +161,21 @@ def build_promoter_graph(data: LoadedDatasets, settings: GraphSettings, source: 
     _add_households(graph, data.tables.get("households", []), settings.household_weight)
 
     # Step 2: Score every customer, then describe what was built.
-    scores = score_customers(graph, settings)
+    scores = score_customers(graph, settings, data.tables.get("survey", []))
     return PromoterGraph(graph, scores, _build_report(data, graph, scores, source, notes))
 
 
 def friend_graph(graph: nx.MultiDiGraph, edge_types: tuple[str, ...] | None = None) -> nx.Graph:
-    """Collapse friend-zone edges into one undirected edge per pair, weights summed."""
+    """Collapse friend-zone edges into one undirected edge per pair, weights summed.
+
+    Each edge also gets distance = 1 / weight: a strong tie is a short hop, so
+    shortest paths, betweenness, closeness, and trees must use distance, not weight.
+    """
     friends = nx.Graph()
     friends.add_nodes_from(_friend_nodes(graph))
     for source, target, data in _friend_edges(graph, edge_types):
         weight = friends.get_edge_data(source, target, {"weight": 0.0})["weight"] + data["weight"]
-        friends.add_edge(source, target, weight=weight)
+        friends.add_edge(source, target, weight=weight, distance=1.0 / weight)
     return friends
 
 
@@ -189,12 +193,17 @@ def friend_digraph(graph: nx.MultiDiGraph, edge_types: tuple[str, ...] | None = 
     return digraph
 
 
-def score_customers(graph: nx.MultiDiGraph, settings: GraphSettings) -> dict[str, dict[str, Any]]:
-    """Build each customer's score row: promoter score parts, activity, community."""
+def score_customers(
+    graph: nx.MultiDiGraph,
+    settings: GraphSettings,
+    survey_rows: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Build each customer's score row: score parts, activity, community, survey answer."""
     friends = friend_graph(graph)
     activity = _card_activity(graph)
     scored = promoter_scores(graph, friend_digraph(graph), activity, settings)
     community_of = community_labels(detect_communities(friends, "louvain", settings.random_seed))
+    nps = {row["customer_id"]: row["nps_score"] for row in survey_rows}
     rows = {}
     for cid, score in scored.items():
         node = graph.nodes[cid]
@@ -209,10 +218,19 @@ def score_customers(graph: nx.MultiDiGraph, settings: GraphSettings) -> dict[str
             "product_count": node["product_count"],
             "friend_zone_degree": friends.degree(cid),
             "community_id": community_of[cid],
-            "nps_score": None,
-            "survey_label": None,
+            "nps_score": nps.get(cid),
+            "survey_label": _nps_label(nps.get(cid)),
         }
     return rows
+
+
+def _nps_label(score: int | None) -> str | None:
+    """Apply the NPS convention: 9-10 promoter, 7-8 passive, 0-6 detractor."""
+    if score is None:
+        return None
+    if score >= 9:
+        return "promoter"
+    return "passive" if score >= 7 else "detractor"
 
 
 def promoter_scores(

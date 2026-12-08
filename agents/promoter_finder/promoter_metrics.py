@@ -36,6 +36,11 @@ def community_labels(communities: list[set[str]]) -> dict[str, str]:
     }
 
 
+def betweenness(friends: nx.Graph) -> dict[str, float]:
+    """Share of shortest paths through each node, with distance = 1 / tie strength."""
+    return nx.betweenness_centrality(friends, weight="distance")
+
+
 def find_bridges(
     friends: nx.Graph,
     community_of: dict[str, str],
@@ -43,7 +48,7 @@ def find_bridges(
     top_n: int,
 ) -> list[dict[str, Any]]:
     """Rank customers who link two or more communities by betweenness."""
-    betweenness = nx.betweenness_centrality(friends, weight="weight")
+    between = betweenness(friends)
     rows = []
     for node in customer_ids:
         touched = {community_of[neighbor] for neighbor in friends[node]}
@@ -52,7 +57,7 @@ def find_bridges(
         rows.append(
             {
                 "customer_id": node,
-                "betweenness": round(betweenness[node], 4),
+                "betweenness": round(between[node], 4),
                 "communities_touched": len(touched | {community_of[node]}),
             }
         )

@@ -2,8 +2,12 @@
 
 from pathlib import Path
 
+import networkx as nx
+import pytest
+
 from agents.promoter_finder.datasets import load_datasets, parse_dataset_specs
-from agents.promoter_finder.promoter_kg import GraphSettings, build_promoter_graph
+from agents.promoter_finder.promoter_kg import GraphSettings, build_promoter_graph, friend_graph
+from agents.promoter_finder.promoter_metrics import betweenness
 from app.config_loader import PROJECT_ROOT, load_yaml_file
 
 CONFIG = load_yaml_file(PROJECT_ROOT / "agents/promoter_finder/config.yaml")
@@ -128,3 +132,51 @@ def test_card_spend_creates_merchants_and_shared_merchant_edges(tmp_path: Path) 
     shared = next(iter(built.graph.get_edge_data("C1", "C2").values()))
     assert (shared["edge_type"], shared["weight"]) == ("SHARED_MERCHANT", 2.0)
     assert built.scores["C1"]["card_txn_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("direct", "via_c", "path", "c_betweenness"),
+    [
+        (10.0, 1.0, ["A", "B"], 0.0),  # strong direct tie beats two weak ones
+        (1.0, 10.0, ["A", "C", "B"], 1.0),  # two strong ties beat one weak direct tie
+    ],
+)
+def test_paths_treat_strong_ties_as_short(
+    direct: float,
+    via_c: float,
+    path: list[str],
+    c_betweenness: float,
+) -> None:
+    """Path metrics use distance = 1 / weight, not the raw weight or the hop count."""
+    graph = nx.MultiDiGraph()
+    for node in "ABC":
+        graph.add_node(node, node_type="Customer")
+    for left, right, weight in [("A", "B", direct), ("A", "C", via_c), ("C", "B", via_c)]:
+        graph.add_edge(left, right, edge_type="PAYME_TRANSFER", layer="friend_zone", weight=weight)
+
+    friends = friend_graph(graph)
+
+    assert nx.shortest_path(friends, "A", "B", weight="distance") == path
+    assert betweenness(friends)["C"] == c_betweenness
+
+
+def test_survey_labels_follow_nps_convention(tmp_path: Path) -> None:
+    """NPS 9-10 is a promoter, 7-8 passive, 0-6 detractor; unsurveyed stay None."""
+    folder = _write(
+        tmp_path,
+        {
+            "customers.csv": CUSTOMERS + "C3,mass,1,1\nC4,mass,1,1\n",
+            "payme_transfers.csv": "txn_id,sender_id,receiver_id,amount,timestamp\nP1,C1,C2,5,2026-09-01T10:00:00\n",
+            "survey.csv": "customer_id,nps_score\nC1,9\nC2,7\nC3,6\n",
+        },
+    )
+
+    scores = build_promoter_graph(load_datasets(folder, SPECS), SETTINGS, "uploads").scores
+
+    labels = {cid: (row["nps_score"], row["survey_label"]) for cid, row in scores.items()}
+    assert labels == {
+        "C1": (9, "promoter"),
+        "C2": (7, "passive"),
+        "C3": (6, "detractor"),
+        "C4": (None, None),
+    }

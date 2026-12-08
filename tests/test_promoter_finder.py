@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import agents.promoter_finder.tools as promoter_tools
+from agents.promoter_finder.promoter_metrics import survey_overlap
 from app.artifact_store import ArtifactStore
 from app.config_loader import load_yaml_file
 from app.models import ToolContext
@@ -76,6 +77,43 @@ def test_build_graph_from_valid_uploads(context: ToolContext) -> None:
     assert (result["status"], result["source"]) == ("built", "uploads")
     assert result["node_counts"] == {"Customer": 2}
     assert result["edge_counts"] == {"PAYME_TRANSFER": 1}
+    assert promoter_tools.validate_promoters_against_survey(context)["status"] == "no_survey"
+
+
+def test_survey_validation_on_sample_data(context: ToolContext) -> None:
+    """The sample survey.csv answers are compared with the graph labels."""
+    report = promoter_tools.validate_promoters_against_survey(context)["report"]
+
+    assert report["surveyed_count"] == 14
+    assert report["true_positives"] + report["false_negatives"] == report["survey_promoters"]
+
+
+def test_survey_overlap_counts_hits_and_misses() -> None:
+    """One hit, one false alarm, one miss, one correct reject: precision = recall = 0.5."""
+    rows = [
+        ("A", True, 10, "promoter"),
+        ("B", True, 7, "passive"),
+        ("C", False, 9, "promoter"),
+        ("D", False, 2, "detractor"),
+        ("E", True, None, None),
+    ]
+    scores = {
+        cid: {"is_promoter": graph_promoter, "nps_score": nps, "survey_label": label}
+        for cid, graph_promoter, nps, label in rows
+    }
+
+    report = survey_overlap(scores)
+
+    assert report == {
+        "surveyed_count": 4,
+        "survey_promoters": 2,
+        "precision": 0.5,
+        "recall": 0.5,
+        "f1": 0.5,
+        "true_positives": 1,
+        "false_positives": 1,
+        "false_negatives": 1,
+    }
 
 
 def test_describe_input_format_saves_a_template_per_dataset(context: ToolContext) -> None:
