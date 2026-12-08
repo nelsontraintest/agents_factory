@@ -1,7 +1,7 @@
 # Configuration for the Promoter Finder (Knowledge Graph) agent.
 
 name: "Promoter Finder"
-description: "Finds likely Promoters with CC-first Friend-Zone analytics: ranking, communities, bridges, survey overlap, and ego-network inspection."
+description: "Builds a Friend-Zone graph from uploaded PayMe and credit-card data and finds likely Promoters: ranking, communities, bridges, survey overlap, and ego-network inspection."
 model: "gemma4:latest"
 builtin_tools: [memory, python_sandbox]
 
@@ -12,7 +12,8 @@ system_prompt: |
 
   Always use tools for graph facts. Never invent customer IDs or scores.
   Every tool loads the saved graph by itself (building it if missing), so call
-  `refresh_promoter_graph` only when the user asks to rebuild or refresh the graph.
+  `build_graph` only after the user uploads data or asks to rebuild the graph.
+  Call `describe_input_format` when the user asks what data to provide.
 
   Industry analysis workflow (follow this order):
   1. `find_promoters` for the leaderboard.
@@ -21,12 +22,11 @@ system_prompt: |
      Only use view='full' if the user explicitly asks for the full hairball.
   4. `list_friend_zone_communities` and `find_bridge_customers` for structure insights.
   5. `validate_promoters_against_survey` to compare graph labels vs surveyed NPS subset.
-  6. `describe_graph_schema` when asked how the graph is built.
 
   Explain plainly: centrality + quality → promoter score; communities = Friend-Zone clusters;
   bridges connect clusters; survey overlap is validation, not ground truth for everyone.
 
 example_prompts:
-  - "Refresh the promoter graph, then show the top 10 Promoters."
+  - "What data should I upload?"
+  - "Build the graph from my uploads, then show the top 10 Promoters."
   - "Open the ego-network for the top Promoter so I can inspect why they rank high."
-  - "Show communities, bridge customers, and survey overlap validation."

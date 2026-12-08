@@ -1,121 +1,105 @@
-"""Unit tests for Promoter Knowledge Graph analytics upgrades."""
+"""Tests for the Promoter Finder tools on the committed sample data and on uploads."""
 
+import copy
+import csv
 from pathlib import Path
 
+import pytest
+
 import agents.promoter_finder.tools as promoter_tools
-from agents.promoter_finder.promoter_kg import PromoterKnowledgeGraph
-from agents.promoter_finder.promoter_viz import write_promoter_graph_html
+from app.artifact_store import ArtifactStore
+from app.config_loader import load_yaml_file
+from app.models import ToolContext
+from app.upload_store import UploadStore
+
+REAL_CONFIG = load_yaml_file(promoter_tools.CONFIG_FILE)
 
 
-def _engine(tmp_path: Path) -> PromoterKnowledgeGraph:
-    """Create a small deterministic promoter graph engine for tests."""
-    return PromoterKnowledgeGraph(
-        output_folder=tmp_path / "promoter_kg",
-        customer_count=20,
-        merchant_count=12,
-        random_seed=7,
-        shared_merchant_min=2,
-        centrality_weight=0.6,
-        quality_weight=0.4,
-        promoter_threshold=0.55,
-    )
-
-
-def test_refresh_builds_communities_bridges_and_survey(tmp_path: Path) -> None:
-    """Refreshing creates CC edges plus communities, bridges, and survey labels."""
-    engine = _engine(tmp_path)
-    stats = engine.refresh()
-    assert stats["cc_spend_edges"] > 0
-    assert stats["friend_zone_edges"] > 0
-    assert stats["promoters"] >= 1
-    assert stats["communities"] >= 1
-    assert stats["surveyed"] >= 1
-    communities = engine.list_communities()
-    assert communities[0]["community_id"].startswith("COMM-")
-    bridges = engine.find_bridges(5)
-    assert len(bridges) >= 1
-    report = engine.survey_overlap_report()
-    assert report["surveyed_count"] >= 1
-    assert "precision" in report
-
-
-def test_export_ego_is_much_smaller_than_full_graph(tmp_path: Path) -> None:
-    """Ego export keeps a local neighborhood instead of the full hairball."""
-    engine = _engine(tmp_path)
-    engine.refresh()
-    full = engine.export_dict()
-    leader = engine.find_promoters(1, 0.0)[0]["customer_id"]
-    ego = engine.export_ego(leader)
-    assert ego is not None
-    assert ego["stats"]["node_count"] < full["stats"]["node_count"]
-    assert ego["focus_customer_id"] == leader
-    assert any(node["id"] == leader for node in ego["nodes"])
-
-
-def test_tools_refresh_find_and_inspect_ego(tmp_path: Path, monkeypatch) -> None:
-    """Tool wrappers refresh analytics and write an ego inspector HTML page."""
-    out = tmp_path / "promoter_kg"
-    config = {
-        "graph": {
-            "customer_count": 16,
-            "merchant_count": 10,
-            "random_seed": 3,
-            "shared_merchant_min": 2,
-        },
-        "scoring": {
-            "centrality_weight": 0.6,
-            "quality_weight": 0.4,
-            "promoter_threshold": 0.5,
-            "default_top_n": 5,
-            "hard_max_top_n": 10,
-        },
-        "storage": {
-            "output_folder": str(out),
-            "graph_json_name": "friend_zone_graph.json",
-            "graph_html_name": "friend_zone_graph.html",
-            "ego_html_name": "friend_zone_ego.html",
-        },
-        "server": {"public_base_url": "http://127.0.0.1:8000"},
-    }
+@pytest.fixture
+def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ToolContext:
+    """A tool context over temp artifacts and uploads, with graph.json kept in tmp."""
+    config = copy.deepcopy(REAL_CONFIG)
+    config["storage"]["output_folder"] = str(tmp_path / "promoter_finder")
     monkeypatch.setattr(promoter_tools, "_load_config", lambda: config)
-    monkeypatch.setattr(
-        promoter_tools,
-        "_engine",
-        lambda: PromoterKnowledgeGraph(
-            output_folder=out,
-            customer_count=16,
-            merchant_count=10,
-            random_seed=3,
-            shared_merchant_min=2,
-            centrality_weight=0.6,
-            quality_weight=0.4,
-            promoter_threshold=0.5,
-        ),
+    return ToolContext(
+        agent_id="promoter_finder",
+        session_id="sess-1",
+        state={},
+        artifacts=ArtifactStore(tmp_path / "artifacts", "/artifacts"),
+        uploads=UploadStore(tmp_path / "uploads", 1_000_000, [".csv"]),
     )
-    monkeypatch.setattr(promoter_tools, "_html_path", lambda: out / "friend_zone_ego.html")
-    monkeypatch.setattr(promoter_tools, "_output_folder", lambda: out)
 
-    refreshed = promoter_tools.refresh_promoter_graph()
-    assert refreshed["status"] == "refreshed"
-    assert (out / "friend_zone_ego.html").exists()
 
-    found = promoter_tools.find_promoters(top_n=3, min_quality=0.0)
-    assert found["count"] >= 1
+def _artifact(context: ToolContext, url: str) -> str:
+    """Read a saved artifact's text from its URL."""
+    name = url.rsplit("/", 1)[-1]
+    return (context.artifacts.root_folder / "promoter_finder" / "sess-1" / name).read_text()
+
+
+def test_build_graph_from_sample_reports_counts_and_saves_graph(context: ToolContext, tmp_path: Path) -> None:
+    """Building from the sample data reports node counts and writes graph.json."""
+    result = promoter_tools.build_graph(context, source="sample")
+
+    assert result["status"] == "built"
+    assert result["source"] == "sample"
+    assert result["node_counts"] == {"Customer": 48, "External": 10, "Merchant": 25}
+    assert result["date_ranges"]["payme_transfers"] == {"from": "2026-08-31", "to": "2026-11-27"}
+    assert (tmp_path / "promoter_finder" / "graph.json").exists()
+
+
+def test_auto_source_prefers_uploads_and_reports_their_issues(context: ToolContext, tmp_path: Path) -> None:
+    """An uploaded customers.csv makes auto use uploads; bad files build nothing."""
+    context.uploads.save("promoter_finder", "customers.csv", b"customer_id,segment\nC1,mass\n")
+
+    result = promoter_tools.build_graph(context)
+
+    assert (result["status"], result["source"]) == ("invalid", "uploads")
+    assert {issue["dataset"] for issue in result["issues"]} == {"customers", "activity"}
+    assert not (tmp_path / "promoter_finder" / "graph.json").exists()
+
+
+def test_build_graph_from_valid_uploads(context: ToolContext) -> None:
+    """Valid uploaded files build a graph from the uploads folder."""
+    context.uploads.save(
+        "promoter_finder",
+        "customers.csv",
+        b"customer_id,segment,product_count,digital_logins_30d\nC1,mass,2,5\nC2,premier,4,20\n",
+    )
+    context.uploads.save(
+        "promoter_finder",
+        "payme_transfers.csv",
+        b"txn_id,sender_id,receiver_id,amount,timestamp\nP1,C1,C2,80,2026-09-01T10:00:00\n",
+    )
+
+    result = promoter_tools.build_graph(context, source="auto")
+
+    assert (result["status"], result["source"]) == ("built", "uploads")
+    assert result["node_counts"] == {"Customer": 2}
+    assert result["edge_counts"] == {"PAYME_TRANSFER": 1}
+
+
+def test_describe_input_format_saves_a_template_per_dataset(context: ToolContext) -> None:
+    """Every dataset is described, and its template has the header plus two rows."""
+    result = promoter_tools.describe_input_format(context)
+
+    names = [item["file_name"] for item in result["datasets"]]
+    assert names == ["customers.csv", "payme_transfers.csv", "card_transactions.csv", "households.csv", "survey.csv"]
+    payme = result["datasets"][1]
+    rows = list(csv.reader(_artifact(context, payme["template_url"]).splitlines()))
+    assert rows[0] == ["txn_id", "sender_id", "receiver_id", "amount", "timestamp"]
+    assert len(rows) == 3
+    assert promoter_tools.describe_input_format(context, "nope")["error"].startswith("Unknown dataset")
+
+
+def test_analysis_tools_build_the_graph_on_first_use(context: ToolContext) -> None:
+    """Without graph.json, tools build from sample data; inspect saves an HTML artifact."""
+    found = promoter_tools.find_promoters(context, top_n=3, min_quality=0.0)
     leader = found["promoters"][0]["customer_id"]
-    explained = promoter_tools.explain_customer_promoter_score(leader)
-    assert explained["status"] == "ok"
-    communities = promoter_tools.list_friend_zone_communities()
-    assert communities["count"] >= 1
-    bridges = promoter_tools.find_bridge_customers(top_n=3)
-    assert bridges["count"] >= 1
-    survey = promoter_tools.validate_promoters_against_survey()
-    assert survey["report"]["surveyed_count"] >= 1
+    explained = promoter_tools.explain_customer_promoter_score(context, leader)
+    inspected = promoter_tools.inspect_promoter_graph(context, leader, view="ego")
 
-    inspected = promoter_tools.inspect_promoter_graph(leader, view="ego")
-    assert inspected["view"] == "ego"
-    html = Path(inspected["html_path"]).read_text(encoding="utf-8")
-    assert "EGO VIEW" in html
-
-    payload = promoter_tools._engine().export_ego(leader)
-    assert payload is not None
-    write_promoter_graph_html(payload, out / "focus.html", focus_customer_id=leader, view="ego")
+    assert [row["customer_id"] for row in found["promoters"]] == ["C0033", "C0025", "C0009"]
+    assert explained["detail"]["customer"]["promoter_score"] == found["promoters"][0]["promoter_score"]
+    assert explained["detail"]["reach"]["1_hop"]["customers"] > 0
+    assert "C0033" in _artifact(context, inspected["view_url"])
+    assert promoter_tools.explain_customer_promoter_score(context, "C9999")["error"]

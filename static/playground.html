@@ -824,7 +824,7 @@
 
     function formatFieldValue(value) {
       const text = String(value);
-      if (/^https?:\/\//i.test(text)) {
+      if (/^(https?:\/\/|\/artifacts\/)/i.test(text)) {
         return `<a href="${escapeHtml(text)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
       }
       return escapeHtml(text);

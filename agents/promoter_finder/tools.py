@@ -1,271 +1,232 @@
 """Tools for the Promoter Finder knowledge-graph agent."""
 
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from agents.promoter_finder.promoter_kg import PromoterKnowledgeGraph
-from agents.promoter_finder.promoter_viz import write_promoter_graph_html
+from agents.promoter_finder.datasets import (
+    DatasetSpec,
+    LoadedDatasets,
+    load_datasets,
+    parse_dataset_specs,
+)
+from agents.promoter_finder.promoter_kg import (
+    GraphSettings,
+    PromoterGraph,
+    build_promoter_graph,
+    friend_graph,
+)
+from agents.promoter_finder.promoter_metrics import (
+    community_labels,
+    detect_communities,
+    find_bridges,
+    summarize_communities,
+    survey_overlap,
+)
+from agents.promoter_finder.promoter_viz import render_graph_html
 from app.config_loader import PROJECT_ROOT, load_yaml_file
+from app.models import ToolContext
 
 AGENT_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = AGENT_DIR / "config.yaml"
+SOURCES = ("auto", "uploads", "sample")
+UPLOAD_HINT = (
+    "Upload these CSV files with the Upload button next to the chat box. They are kept "
+    "for this agent across chats. Then ask me to build the graph."
+)
 
 
-def refresh_promoter_graph() -> dict[str, Any]:
-    """Rebuild the Credit-Card-first Friend-Zone knowledge graph from demo bank data."""
-    engine = _engine()
-    stats = engine.refresh()
-    payload = engine.export_dict()
-    top = engine.find_promoters(1, 0.0)
-    focus = top[0]["customer_id"] if top else ""
-    ego = engine.export_ego(focus) if focus else payload
-    write_promoter_graph_html(
-        ego or payload,
-        _html_path(),
-        focus_customer_id=focus,
-        view="ego",
-    )
-    return {
-        "status": "refreshed",
-        "stats": stats,
-        "default_inspect_url": _inspect_url(focus),
-        "card": {
-            "title": "Promoter KG refreshed",
-            "subtitle": "Rank + communities + ego inspect ready",
-            "fields": {
-                "Customers": str(stats["customers"]),
-                "Promoters": str(stats["promoters"]),
-                "Communities": str(stats["communities"]),
-                "Bridges": str(stats["bridges"]),
-                "Surveyed": str(stats["surveyed"]),
-                "Inspect ego": _inspect_url(focus),
-            },
-        },
-    }
+def describe_input_format(tool_context: ToolContext, dataset: str = "") -> dict[str, Any]:
+    """Explain which CSV files the analyst should upload and in what format.
 
-
-def find_promoters(top_n: int = 10, min_quality: float = 0.2) -> dict[str, Any]:
-    """Rank likely Promoters using centrality × customer quality on the Friend-Zone graph."""
+    Call it first when the user has no data yet or asks what to provide. Returns each
+    file's columns (type, required, example), what it adds to the graph, and a template
+    CSV URL. dataset: one name such as payme_transfers, or empty for all files.
+    """
     config = _load_config()
-    hard_max = int(config["scoring"]["hard_max_top_n"])
-    limit = max(1, min(int(top_n), hard_max))
-    quality = max(0.0, min(float(min_quality), 1.0))
-    engine = _engine()
-    engine.load_or_refresh()
-    promoters = engine.find_promoters(limit, quality)
-    leader = promoters[0]["customer_id"] if promoters else ""
-    cards = [
-        {
-            "title": row["name"],
-            "subtitle": f"{row['customer_id']} · score {row['promoter_score']}",
-            "fields": {
-                "Promoter": "Yes" if row["is_promoter"] else "Candidate",
-                "Community": str(row.get("community_id")),
-                "Bridge": "Yes" if row.get("is_bridge") else "No",
-                "Centrality": str(row["centrality_score"]),
-                "Quality": str(row["quality_score"]),
-                "Survey": str(row.get("survey_label") or "not surveyed"),
-            },
-        }
-        for row in promoters[:5]
-    ]
+    specs = parse_dataset_specs(config["datasets"])
+    if dataset.strip() and dataset.strip() not in specs:
+        return {"error": f"Unknown dataset '{dataset}'. Choose from: {', '.join(specs)}."}
+    chosen = [specs[dataset.strip()]] if dataset.strip() else list(specs.values())
+    sample_folder = PROJECT_ROOT / config["storage"]["sample_folder"]
+    described = [_describe_dataset(spec, sample_folder, tool_context) for spec in chosen]
     return {
         "status": "ok",
-        "top_n": limit,
-        "min_quality": quality,
-        "count": len(promoters),
-        "promoters": promoters,
-        "cards": cards,
+        "upload_hint": UPLOAD_HINT,
+        "datasets": [summary for summary, _ in described],
+        "cards": [card for _, card in described],
+    }
+
+
+def build_graph(tool_context: ToolContext, source: str = "auto") -> dict[str, Any]:
+    """Validate the data files and build the Friend-Zone graph, then score Promoters.
+
+    source: auto (the uploaded files if customers.csv was uploaded, else the sample
+    data), uploads, or sample. If the files have errors it returns the issues and builds
+    nothing. Returns counts per node type, edge type, and layer, date ranges, warnings.
+    """
+    choice = source.strip().lower() or "auto"
+    if choice not in SOURCES:
+        return {"error": f"source must be one of: {', '.join(SOURCES)}."}
+    config = _load_config()
+    source_name, data = _load_source(choice, tool_context, config)
+    if not data.ok:
+        return _invalid_data_result(source_name, data)
+    meta = _build_and_save(source_name, data, config).meta
+    counts = [["Nodes", name, count] for name, count in meta["node_counts"].items()]
+    counts += [["Edges", name, count] for name, count in meta["edge_counts"].items()]
+    counts += [["Layer", name, count] for name, count in meta["layer_counts"].items()]
+    keys = ("node_counts", "edge_counts", "layer_counts", "date_ranges", "promoter_count")
+    return {
+        "status": "built",
+        "source": source_name,
+        **{key: meta[key] for key in keys},
+        "warnings": [warning["message"] for warning in meta["warnings"]],
         "card": {
-            "title": "Likely Promoters",
-            "subtitle": f"Top {len(promoters)} · use ego inspect, not full graph",
-            "fields": {
-                "Leader": promoters[0]["name"] if promoters else "None",
-                "Leader score": str(promoters[0]["promoter_score"]) if promoters else "-",
-                "Inspect ego": _inspect_url(leader) if leader else "-",
-            },
+            "title": "Friend-Zone graph built",
+            "subtitle": f"From {source_name} data · {meta['promoter_count']} promoters",
+            "fields": {name: f"{span['from']} to {span['to']}" for name, span in meta["date_ranges"].items()},
+            "table": {"columns": ["Part", "Type", "Count"], "rows": counts},
         },
     }
 
 
-def explain_customer_promoter_score(customer_id: str) -> dict[str, Any]:
-    """Explain one customer's promoter score using centrality, quality, community, and links."""
+def find_promoters(
+    tool_context: ToolContext,
+    top_n: int = 10,
+    min_quality: float = 0.2,
+) -> dict[str, Any]:
+    """Rank likely Promoters by promoter score (Friend-Zone PageRank and customer quality)."""
+    limit = _clamp_top_n(top_n)
+    quality = max(0.0, min(float(min_quality), 1.0))
+    ranked = [row for row in _load_graph(tool_context).ranked() if row["quality_score"] >= quality]
+    rows = ([row for row in ranked if row["is_promoter"]] or ranked)[:limit]
+    return {
+        "status": "ok",
+        "count": len(rows),
+        "promoters": [_brief(row) for row in rows],
+        "card": {
+            "title": "Likely Promoters",
+            "subtitle": f"Top {len(rows)} by promoter score · min quality {quality}",
+            "table": _score_table(rows),
+        },
+    }
+
+
+def explain_customer_promoter_score(tool_context: ToolContext, customer_id: str) -> dict[str, Any]:
+    """Explain one customer's promoter score: centrality, quality, ties, community, reach."""
     clean_id = customer_id.strip()
     if not clean_id:
         return {"error": "Please provide a customer_id like C0007."}
-    engine = _engine()
-    engine.load_or_refresh()
-    detail = engine.explain_customer(clean_id)
+    detail = _load_graph(tool_context).explain(clean_id)
     if detail is None:
-        return {"error": f"Customer '{clean_id}' was not found in the graph."}
-    customer = detail["customer"]
-    community = detail.get("community") or {}
+        return {"error": f"Customer '{clean_id}' is not in the graph."}
+    row, community, reach = detail["customer"], detail["community"], detail["reach"]
+    links = [
+        [link["neighbor_id"], link["neighbor_type"], ", ".join(link["edge_types"]), link["weight"]]
+        for link in detail["top_friend_zone_links"]
+    ]
     return {
         "status": "ok",
         "detail": detail,
         "card": {
-            "title": customer["name"],
-            "subtitle": f"{customer['customer_id']} · promoter={customer['is_promoter']}",
+            "title": clean_id,
+            "subtitle": f"Promoter score {row['promoter_score']} · {'Promoter' if row['is_promoter'] else 'not a Promoter'}",
             "fields": {
-                "Promoter score": str(customer["promoter_score"]),
-                "Centrality": str(customer["centrality_score"]),
-                "Quality": str(customer["quality_score"]),
-                "Community": str(customer.get("community_id")),
-                "Community size": str(community.get("size", "-")),
-                "Bridge": "Yes" if customer.get("is_bridge") else "No",
-                "Survey": str(customer.get("survey_label") or "not surveyed"),
-                "Inspect ego": _inspect_url(clean_id),
+                "Centrality (0-1)": row["centrality_score"],
+                "Quality (0-1)": row["quality_score"],
+                "Community": f"{community['community_id']} · {community['promoters']} promoters of {community['customers']}",
+                "Reach, 1 hop": f"{reach['1_hop']['customers']} customers, {reach['1_hop']['external']} external",
+                "Reach, 2 hops": f"{reach['2_hop']['customers']} customers, {reach['2_hop']['external']} external",
             },
+            "table": {"columns": ["Linked to", "Type", "Via", "Strength"], "rows": links},
         },
     }
 
 
-def list_friend_zone_communities() -> dict[str, Any]:
+def list_friend_zone_communities(tool_context: ToolContext) -> dict[str, Any]:
     """List Friend-Zone communities with size and promoter counts."""
-    engine = _engine()
-    engine.load_or_refresh()
-    communities = engine.list_communities()
+    graph = _load_graph(tool_context)
+    communities = detect_communities(friend_graph(graph.graph), "louvain", _seed())
+    rows = summarize_communities(communities, graph.scores)
+    table = [[r["community_id"], r["customers"], r["external"], r["promoters"], ", ".join(r["top_members"])] for r in rows]
     return {
         "status": "ok",
-        "count": len(communities),
-        "communities": communities,
+        "count": len(rows),
+        "communities": rows,
         "card": {
             "title": "Friend-Zone communities",
-            "subtitle": f"{len(communities)} communities detected",
-            "fields": {
-                "Largest promoters": (
-                    f"{communities[0]['community_id']} ({communities[0]['promoter_count']})"
-                    if communities
-                    else "-"
-                ),
-                "Top member": (
-                    communities[0]["top_members"][0]["customer_id"]
-                    if communities and communities[0]["top_members"]
-                    else "-"
-                ),
-            },
+            "subtitle": f"{len(rows)} communities (louvain)",
+            "table": {"columns": ["Community", "Customers", "External", "Promoters", "Top members"], "rows": table},
         },
     }
 
 
-def find_bridge_customers(top_n: int = 8) -> dict[str, Any]:
+def find_bridge_customers(tool_context: ToolContext, top_n: int = 8) -> dict[str, Any]:
     """Find bridge customers who connect multiple Friend-Zone communities."""
-    config = _load_config()
-    hard_max = int(config["scoring"]["hard_max_top_n"])
-    limit = max(1, min(int(top_n), hard_max))
-    engine = _engine()
-    engine.load_or_refresh()
-    bridges = engine.find_bridges(limit)
+    graph = _load_graph(tool_context)
+    friends = friend_graph(graph.graph)
+    community_of = community_labels(detect_communities(friends, "louvain", _seed()))
+    bridges = find_bridges(friends, community_of, set(graph.scores), _clamp_top_n(top_n))
     return {
         "status": "ok",
         "count": len(bridges),
         "bridges": bridges,
         "card": {
             "title": "Bridge customers",
-            "subtitle": "High betweenness / multi-community connectors",
-            "fields": {
-                "Top bridge": bridges[0]["name"] if bridges else "None",
-                "Bridge score": str(bridges[0]["bridge_score"]) if bridges else "-",
-                "Community": str(bridges[0].get("community_id")) if bridges else "-",
-                "Inspect ego": _inspect_url(bridges[0]["customer_id"]) if bridges else "-",
+            "subtitle": "Customers linking two or more communities, by betweenness",
+            "table": {
+                "columns": ["Customer", "Betweenness", "Communities"],
+                "rows": [[b["customer_id"], b["betweenness"], b["communities_touched"]] for b in bridges],
             },
         },
     }
 
 
-def validate_promoters_against_survey() -> dict[str, Any]:
-    """Compare graph-inferred Promoters with the surveyed NPS subset (demo labels)."""
-    engine = _engine()
-    engine.load_or_refresh()
-    report = engine.survey_overlap_report()
+def validate_promoters_against_survey(tool_context: ToolContext) -> dict[str, Any]:
+    """Compare graph-inferred Promoters with the surveyed customers' NPS answers."""
+    report = survey_overlap(_load_graph(tool_context).scores)
     return {
         "status": "ok",
         "report": report,
         "card": {
             "title": "Survey overlap validation",
-            "subtitle": "Graph Promoter vs surveyed Promoter",
-            "fields": {
-                "Surveyed": str(report.get("surveyed_count")),
-                "Precision": str(report.get("precision")),
-                "Recall": str(report.get("recall")),
-                "F1": str(report.get("f1")),
-                "TP/FP/FN": (
-                    f"{report.get('true_positives')}/"
-                    f"{report.get('false_positives')}/"
-                    f"{report.get('false_negatives')}"
-                ),
-            },
+            "subtitle": "Graph Promoter vs NPS Promoter (9-10)",
+            "fields": {key.replace("_", " ").capitalize(): value for key, value in report.items()},
         },
     }
 
 
-def inspect_promoter_graph(focus_customer_id: str = "", view: str = "ego") -> dict[str, Any]:
-    """Open an inspectable graph page. Default is ego-network; pass view='full' only if needed."""
-    engine = _engine()
-    engine.load_or_refresh()
-    focus = focus_customer_id.strip()
-    mode = view.strip().lower() if view.strip() else "ego"
-    if mode not in {"ego", "full"}:
+def inspect_promoter_graph(
+    tool_context: ToolContext,
+    focus_customer_id: str = "",
+    view: str = "ego",
+) -> dict[str, Any]:
+    """Open an interactive graph page. Default is the ego view; view='full' only if asked."""
+    mode = view.strip().lower() or "ego"
+    if mode not in ("ego", "full"):
         return {"error": "view must be 'ego' or 'full'."}
-
-    if not focus:
-        top = engine.find_promoters(1, 0.0)
-        focus = top[0]["customer_id"] if top else ""
-
-    if mode == "ego":
-        if not focus:
-            return {"error": "No customer available to build an ego-network."}
-        payload = engine.export_ego(focus)
-        if payload is None:
-            return {"error": f"focus_customer_id '{focus}' was not found."}
-    else:
-        payload = engine.export_dict()
-        if focus and focus not in {node["id"] for node in payload["nodes"]}:
-            return {"error": f"focus_customer_id '{focus}' was not found."}
-
-    html_name = (
-        str(_load_config()["storage"]["ego_html_name"])
-        if mode == "ego"
-        else str(_load_config()["storage"]["graph_html_name"])
+    graph = _load_graph(tool_context)
+    focus = focus_customer_id.strip() or graph.ranked()[0]["customer_id"]
+    if focus not in graph.scores:
+        return {"error": f"focus_customer_id '{focus}' is not in the graph."}
+    node_ids = graph.ego_node_ids(focus) if mode == "ego" else set(graph.graph.nodes)
+    nodes, edges = graph.view_payload(node_ids)
+    shown = [row for row in graph.ranked() if row["customer_id"] in node_ids][:10]
+    page = render_graph_html(
+        nodes, edges, "role", f"Promoter graph · {mode} view", f"Focus {focus}", _score_table(shown), focus
     )
-    html_path = _output_folder() / html_name
-    write_promoter_graph_html(payload, html_path, focus_customer_id=focus, view=mode)
-    url = _url_for(html_name, focus if mode == "ego" else focus)
+    saved = tool_context.save_artifact(f"inspect_{mode}_{focus}.html", page)
     return {
         "status": "ok",
         "view": mode,
-        "focus_customer_id": focus or None,
-        "html_path": str(html_path),
-        "inspect_url": url,
-        "stats": payload.get("stats", {}),
+        "focus_customer_id": focus,
+        "view_url": saved["url"],
+        "node_count": len(nodes),
         "card": {
-            "title": "Open graph inspector",
-            "subtitle": f"{mode} view · {focus or 'full network'}",
-            "fields": {
-                "Inspect URL": url,
-                "Nodes shown": str(payload.get("stats", {}).get("node_count")),
-                "Hint": "Prefer ego view for analysis; full view is advanced only.",
-            },
-        },
-    }
-
-
-def describe_graph_schema() -> dict[str, Any]:
-    """Describe Knowledge Graph node/edge types, including Credit Card spend links."""
-    engine = _engine()
-    schema = engine.schema()
-    return {
-        "status": "ok",
-        "schema": schema,
-        "card": {
-            "title": "Promoter KG schema",
-            "subtitle": "Credit Card first, Friend Zone projection",
-            "fields": {
-                "Nodes": ", ".join(schema["nodes"]),
-                "CC edge": "SPENT_AT",
-                "Friend-Zone edges": "SHARED_MERCHANT, SAME_HOUSEHOLD, P2P_TRANSFER",
-                "Inspection": str(schema.get("inspection_standard")),
-            },
+            "title": "Graph inspector",
+            "subtitle": f"{mode} view · focus {focus}",
+            "fields": {"Open view": saved["url"], "Nodes shown": len(nodes), "Edges shown": len(edges)},
         },
     }
 
@@ -275,58 +236,143 @@ def _load_config() -> dict[str, Any]:
     return load_yaml_file(CONFIG_FILE)
 
 
-def _engine() -> PromoterKnowledgeGraph:
-    """Create a PromoterKnowledgeGraph using YAML settings."""
-    config = _load_config()
-    return PromoterKnowledgeGraph(
-        output_folder=PROJECT_ROOT / config["storage"]["output_folder"],
-        customer_count=int(config["graph"]["customer_count"]),
-        merchant_count=int(config["graph"]["merchant_count"]),
-        random_seed=int(config["graph"]["random_seed"]),
-        shared_merchant_min=int(config["graph"]["shared_merchant_min"]),
-        centrality_weight=float(config["scoring"]["centrality_weight"]),
-        quality_weight=float(config["scoring"]["quality_weight"]),
-        promoter_threshold=float(config["scoring"]["promoter_threshold"]),
+def _seed() -> int:
+    """Return the seed that makes community detection repeatable."""
+    return int(_load_config()["graph"]["random_seed"])
+
+
+def _clamp_top_n(top_n: int) -> int:
+    """Keep top_n between 1 and the configured hard maximum."""
+    return max(1, min(int(top_n), int(_load_config()["scoring"]["hard_max_top_n"])))
+
+
+def _graph_file(config: dict[str, Any]) -> Path:
+    """Return where the built graph is stored (data storage, not served)."""
+    return PROJECT_ROOT / config["storage"]["output_folder"] / config["storage"]["graph_json_name"]
+
+
+def _load_source(
+    choice: str,
+    tool_context: ToolContext,
+    config: dict[str, Any],
+) -> tuple[str, LoadedDatasets]:
+    """Pick uploads or sample data (auto prefers an uploaded customers.csv) and load it."""
+    specs = parse_dataset_specs(config["datasets"])
+    uploads = tool_context.uploads_folder
+    if choice == "auto":
+        choice = "uploads" if (uploads / specs["customers"].file_name).exists() else "sample"
+    folder = uploads if choice == "uploads" else PROJECT_ROOT / config["storage"]["sample_folder"]
+    return choice, load_datasets(folder, specs)
+
+
+def _build_and_save(source_name: str, data: LoadedDatasets, config: dict[str, Any]) -> PromoterGraph:
+    """Build and score the graph from loaded data and save it as graph.json."""
+    scoring = config["scoring"]
+    settings = GraphSettings(
+        **config["graph"],
+        centrality_weight=float(scoring["centrality_weight"]),
+        quality_weight=float(scoring["quality_weight"]),
+        promoter_threshold=float(scoring["promoter_threshold"]),
     )
+    graph = build_promoter_graph(data, settings, source_name)
+    graph.save(_graph_file(config))
+    return graph
 
 
-def _output_folder() -> Path:
-    """Return the promoter graph output folder."""
+def _load_graph(tool_context: ToolContext) -> PromoterGraph:
+    """Load graph.json, or build it from the auto data source the first time."""
     config = _load_config()
-    folder = PROJECT_ROOT / config["storage"]["output_folder"]
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
+    if _graph_file(config).exists():
+        return PromoterGraph.load(_graph_file(config))
+    source_name, data = _load_source("auto", tool_context, config)
+    if not data.ok:
+        raise ValueError(
+            f"No graph is built yet and the {source_name} data has errors. "
+            "Call build_graph to see them."
+        )
+    return _build_and_save(source_name, data, config)
 
 
-def _html_path() -> Path:
-    """Return the default ego inspector HTML path from config."""
-    config = _load_config()
-    return _output_folder() / config["storage"]["ego_html_name"]
+def _describe_dataset(
+    spec: DatasetSpec,
+    sample_folder: Path,
+    tool_context: ToolContext,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Save a template CSV (header + 2 sample rows) and describe one dataset."""
+    sample_lines = (sample_folder / spec.file_name).read_text(encoding="utf-8").splitlines()
+    saved = tool_context.save_artifact(f"template_{spec.file_name}", "\n".join(sample_lines[:3]) + "\n")
+    summary = {
+        "dataset": spec.name,
+        "file_name": spec.file_name,
+        "required": spec.required,
+        "description": spec.description,
+        "columns": [f"{c.name} ({c.kind}{', required' if c.required else ''})" for c in spec.columns],
+        "creates": spec.creates,
+        "template_url": saved["url"],
+    }
+    card = {
+        "title": spec.file_name,
+        "subtitle": f"{'Required' if spec.required else 'Optional'} · {spec.description}",
+        "fields": {"Adds to graph": "; ".join(spec.creates), "Template": saved["url"]},
+        "table": {
+            "columns": ["Column", "Type", "Required", "Example", "Meaning"],
+            "rows": [
+                [c.name, c.kind, "yes" if c.required else "no", c.example, c.description]
+                for c in spec.columns
+            ],
+        },
+    }
+    return summary, card
 
 
-def _inspect_url(focus_customer_id: str = "") -> str:
-    """Build the Playground URL for the default ego inspector page."""
-    config = _load_config()
-    return _url_for(str(config["storage"]["ego_html_name"]), focus_customer_id)
+def _invalid_data_result(source_name: str, data: LoadedDatasets) -> dict[str, Any]:
+    """Return the issue list and table when the data cannot be built into a graph."""
+    issues = [asdict(issue) for issue in data.issues]
+    rows = [[i["level"], i["dataset"], i["message"], "; ".join(i["examples"])] for i in issues]
+    return {
+        "status": "invalid",
+        "source": source_name,
+        "issues": issues,
+        "card": {
+            "title": "Data needs fixing",
+            "subtitle": f"{source_name} data · graph not built",
+            "table": {"columns": ["Level", "Dataset", "Issue", "Examples"], "rows": rows},
+        },
+    }
 
 
-def _url_for(html_name: str, focus_customer_id: str = "") -> str:
-    """Build an /artifacts/promoter_finder URL for a generated HTML file."""
-    config = _load_config()
-    base = str(config["server"]["public_base_url"]).rstrip("/")
-    url = f"{base}/artifacts/promoter_finder/{html_name}"
-    if focus_customer_id.strip():
-        url += f"?focus={focus_customer_id.strip()}"
-    return url
+def _brief(row: dict[str, Any]) -> dict[str, Any]:
+    """Return the score fields the model needs for one customer."""
+    keys = ("customer_id", "promoter_score", "centrality_score", "quality_score", "is_promoter", "community_id", "segment")
+    return {key: row[key] for key in keys}
+
+
+def _score_table(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build a card table of ranked customers."""
+    return {
+        "columns": ["#", "Customer", "Score", "Centrality", "Quality", "Community", "Promoter"],
+        "rows": [
+            [
+                index,
+                row["customer_id"],
+                row["promoter_score"],
+                row["centrality_score"],
+                row["quality_score"],
+                row["community_id"],
+                "yes" if row["is_promoter"] else "no",
+            ]
+            for index, row in enumerate(rows, start=1)
+        ],
+    }
 
 
 TOOLS = [
-    refresh_promoter_graph,
+    describe_input_format,
+    build_graph,
     find_promoters,
     explain_customer_promoter_score,
     list_friend_zone_communities,
     find_bridge_customers,
     validate_promoters_against_survey,
     inspect_promoter_graph,
-    describe_graph_schema,
 ]

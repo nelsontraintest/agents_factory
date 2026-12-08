@@ -1,23 +1,93 @@
 # Settings for the Promoter Finder knowledge-graph agent.
 
+# Input files the analyst uploads, one entry per file. This list drives the upload
+# templates, validation, CSV parsing, and graph building. Column kinds: text, int,
+# float, datetime (ISO 8601, e.g. 2026-09-05T20:14:00).
+datasets:
+  customers:
+    file_name: "customers.csv"
+    description: "One row per HSBC customer. Use pseudonymized IDs only: no names, phone numbers, or account numbers."
+    required: true
+    key: "customer_id"
+    references: {}
+    creates: ["Customer nodes, labelled by customer_id", "quality score inputs (products held, digital logins)"]
+    columns:
+      - {name: "customer_id", kind: "text", required: true, description: "Pseudonymized customer ID", example: "C0001"}
+      - {name: "segment", kind: "text", required: true, description: "Banking segment, e.g. mass, mass_affluent, premier", example: "premier"}
+      - {name: "product_count", kind: "int", required: true, description: "Number of HSBC products held", example: "4"}
+      - {name: "digital_logins_30d", kind: "int", required: true, description: "Mobile or internet banking logins in the last 30 days", example: "22"}
+      - {name: "tenure_months", kind: "int", required: false, description: "Months since the customer joined", example: "61"}
+  payme_transfers:
+    file_name: "payme_transfers.csv"
+    description: "PayMe person-to-person transfers. A sender or receiver missing from customers.csv becomes an External node (a non-HSBC counterparty)."
+    required: false
+    key: "txn_id"
+    references: {}
+    creates: ["PAYME_TRANSFER friend-zone edges (weight = number of transfers between the pair)", "External nodes for counterparties outside customers.csv"]
+    columns:
+      - {name: "txn_id", kind: "text", required: true, description: "Unique transfer ID", example: "P000001"}
+      - {name: "sender_id", kind: "text", required: true, description: "Pseudonymized ID of the payer", example: "C0002"}
+      - {name: "receiver_id", kind: "text", required: true, description: "Pseudonymized ID of the payee", example: "C0001"}
+      - {name: "amount", kind: "float", required: true, description: "Amount in HKD, not negative", example: "215.00"}
+      - {name: "timestamp", kind: "datetime", required: true, description: "Transfer time, ISO 8601", example: "2026-09-05T21:40:00"}
+  card_transactions:
+    file_name: "card_transactions.csv"
+    description: "Credit-card spend by customers listed in customers.csv."
+    required: false
+    key: "txn_id"
+    references: {customer_id: "customers.customer_id"}
+    creates: ["Merchant nodes", "SPENT_AT credit-card edges", "SHARED_MERCHANT friend-zone edges between customers who shop at the same merchants"]
+    columns:
+      - {name: "txn_id", kind: "text", required: true, description: "Unique card transaction ID", example: "T000001"}
+      - {name: "customer_id", kind: "text", required: true, description: "Cardholder's customer_id", example: "C0001"}
+      - {name: "merchant_id", kind: "text", required: true, description: "Merchant ID", example: "M001"}
+      - {name: "mcc_category", kind: "text", required: true, description: "Merchant category, e.g. restaurant, food, grocery", example: "restaurant"}
+      - {name: "amount", kind: "float", required: true, description: "Amount in HKD, not negative", example: "860.00"}
+      - {name: "timestamp", kind: "datetime", required: true, description: "Transaction time, ISO 8601", example: "2026-09-05T19:30:00"}
+      - {name: "merchant_name", kind: "text", required: false, description: "Merchant display name", example: "Tai Hang Hotpot"}
+  households:
+    file_name: "households.csv"
+    description: "Which customers share a household. One row per member."
+    required: false
+    key: null
+    references: {customer_id: "customers.customer_id"}
+    creates: ["SAME_HOUSEHOLD friend-zone edges between members of the same household"]
+    columns:
+      - {name: "customer_id", kind: "text", required: true, description: "Member's customer_id", example: "C0001"}
+      - {name: "household_id", kind: "text", required: true, description: "Household ID shared by its members", example: "H001"}
+  survey:
+    file_name: "survey.csv"
+    description: "NPS answers from the customers who took the survey (0-10). Promoter = 9-10, Passive = 7-8, Detractor = 0-6."
+    required: false
+    key: "customer_id"
+    references: {customer_id: "customers.customer_id"}
+    creates: ["survey labels, used only to validate graph promoters (never in the score)"]
+    columns:
+      - {name: "customer_id", kind: "text", required: true, description: "Respondent's customer_id", example: "C0001"}
+      - {name: "nps_score", kind: "int", required: true, description: "Likelihood to recommend HSBC, 0-10", example: "9"}
+
 graph:
-  customer_count: 48            # Demo customers in the synthetic bank book
-  merchant_count: 24            # Demo merchants receiving CC spend
-  random_seed: 42               # Stable demo graph across refreshes
-  shared_merchant_min: 2        # Min shared merchants to create a Friend-Zone edge
+  shared_merchant_min: 2        # Min shared merchants to create a SHARED_MERCHANT edge
+  household_weight: 3.0         # Tie strength of a SAME_HOUSEHOLD edge
+  random_seed: 42               # Seed for community detection, so results repeat
 
 scoring:
-  centrality_weight: 0.60       # Weight of network PageRank in promoter score
-  quality_weight: 0.40          # Weight of banking/digital quality in promoter score
+  centrality_weight: 0.60       # Weight of Friend-Zone PageRank in the promoter score
+  quality_weight: 0.40          # Weight of banking/digital quality in the promoter score
   promoter_threshold: 0.62      # Score cutoff to label a customer as Promoter
-  default_top_n: 10             # Default number of promoters to return
+  default_top_n: 10             # Default number of rows to return
   hard_max_top_n: 25            # Safety cap for top_n requests
 
 storage:
-  output_folder: "output/artifacts/promoter_finder"  # Graph JSON + HTML, served at /artifacts/promoter_finder
-  graph_json_name: "friend_zone_graph.json"    # Full serialized knowledge graph
-  graph_html_name: "friend_zone_graph.html"    # Advanced full-graph inspector
-  ego_html_name: "friend_zone_ego.html"        # Default ego-network inspector
+  output_folder: "output/promoter_finder"   # Built graph data; not served by the Playground
+  graph_json_name: "graph.json"             # Nodes, edges, scores, and build report
+  sample_folder: "agents/promoter_finder/sample_data"  # Used when no customers.csv was uploaded
 
-server:
-  public_base_url: "http://127.0.0.1:8000"  # Playground URL used in inspect links
+sample_data:                    # Settings for make_sample_data.py (rerun it to rewrite sample_data/)
+  random_seed: 7
+  start_date: "2026-08-31"      # First day of card and PayMe activity
+  days: 90                      # Length of the activity window
+  circle_count: 6               # Friend circles; customers = circle_count * circle_size
+  circle_size: 8
+  external_count: 10            # PayMe counterparties who are not HSBC customers
+  survey_share: 0.3             # Share of customers who answered the NPS survey
