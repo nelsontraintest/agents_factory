@@ -11,7 +11,11 @@ from typing import Any, Iterator
 import networkx as nx
 
 from agents.promoter_finder.datasets import LoadedDatasets
-from agents.promoter_finder.promoter_metrics import community_labels, detect_communities
+from agents.promoter_finder.promoter_metrics import (
+    community_labels,
+    find_communities,
+    weighted_pagerank,
+)
 
 FRIEND_LAYER = "friend_zone"
 FRIEND_NODE_TYPES = ("Customer", "External")
@@ -202,7 +206,7 @@ def score_customers(
     friends = friend_graph(graph)
     activity = _card_activity(graph)
     scored = promoter_scores(graph, friend_digraph(graph), activity, settings)
-    community_of = community_labels(detect_communities(friends, "louvain", settings.random_seed))
+    community_of = community_labels(find_communities(friends, "louvain", settings.random_seed))
     nps = {row["customer_id"]: row["nps_score"] for row in survey_rows}
     rows = {}
     for cid, score in scored.items():
@@ -259,31 +263,6 @@ def promoter_scores(
 def customer_ids(graph: nx.MultiDiGraph) -> list[str]:
     """Return the sorted IDs of Customer nodes."""
     return sorted(node for node, data in graph.nodes(data=True) if data["node_type"] == "Customer")
-
-
-def weighted_pagerank(
-    graph: nx.DiGraph,
-    damping: float = 0.85,
-    max_iter: int = 50,
-    tol: float = 1e-6,
-) -> dict[str, float]:
-    """Weighted PageRank by power iteration (nx.pagerank needs SciPy, not installed)."""
-    nodes = list(graph.nodes())
-    if not nodes:
-        return {}
-    count = len(nodes)
-    rank = {node: 1.0 / count for node in nodes}
-    out_weight = {node: graph.out_degree(node, weight="weight") for node in nodes}
-    for _ in range(max_iter):
-        dangling = sum(rank[node] for node in nodes if out_weight[node] == 0)
-        new_rank = {node: (1.0 - damping + damping * dangling) / count for node in nodes}
-        for source, target, data in graph.edges(data=True):
-            new_rank[target] += damping * rank[source] * data["weight"] / out_weight[source]
-        change = sum(abs(new_rank[node] - rank[node]) for node in nodes)
-        rank = new_rank
-        if change < tol:
-            break
-    return rank
 
 
 def _friend_nodes(graph: nx.MultiDiGraph) -> list[str]:

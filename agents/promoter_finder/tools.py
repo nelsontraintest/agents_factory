@@ -14,14 +14,20 @@ from agents.promoter_finder.promoter_kg import (
     GraphSettings,
     PromoterGraph,
     build_promoter_graph,
+    friend_digraph,
     friend_graph,
 )
 from agents.promoter_finder.promoter_metrics import (
+    CENTRALITIES,
+    COMMUNITY_METHODS,
     community_labels,
-    detect_communities,
     find_bridges,
+    find_communities,
+    modularity,
+    rank_centralities,
     summarize_communities,
     survey_overlap,
+    weighted_pagerank,
 )
 from agents.promoter_finder.promoter_viz import render_graph_html
 from app.config_loader import PROJECT_ROOT, load_yaml_file
@@ -144,43 +150,74 @@ def explain_customer_promoter_score(tool_context: ToolContext, customer_id: str)
     }
 
 
-def list_friend_zone_communities(tool_context: ToolContext) -> dict[str, Any]:
-    """List Friend-Zone communities with size and promoter counts."""
-    graph = _load_graph(tool_context)
-    communities = detect_communities(friend_graph(graph.graph), "louvain", _seed())
-    rows = summarize_communities(communities, graph.scores)
-    table = [[r["community_id"], r["customers"], r["external"], r["promoters"], ", ".join(r["top_members"])] for r in rows]
-    return {
-        "status": "ok",
-        "count": len(rows),
-        "communities": rows,
-        "card": {
-            "title": "Friend-Zone communities",
-            "subtitle": f"{len(rows)} communities (louvain)",
-            "table": {"columns": ["Community", "Customers", "External", "Promoters", "Top members"], "rows": table},
-        },
-    }
+def compare_centralities(tool_context: ToolContext, top_n: int = 10) -> dict[str, Any]:
+    """Compare seven centrality measures on the Friend-Zone graph and show where they agree.
 
-
-def find_bridge_customers(tool_context: ToolContext, top_n: int = 8) -> dict[str, Any]:
-    """Find bridge customers who connect multiple Friend-Zone communities."""
+    Ranks customers by degree, strength, PageRank, eigenvector, betweenness, closeness,
+    and k-core, counts how often each customer is in the top N, and saves a graph view
+    coloured by that count. Use it to find customers who are central by every measure.
+    """
+    limit = _clamp_top_n(top_n)
     graph = _load_graph(tool_context)
     friends = friend_graph(graph.graph)
-    community_of = community_labels(detect_communities(friends, "louvain", _seed()))
-    bridges = find_bridges(friends, community_of, set(graph.scores), _clamp_top_n(top_n))
+    pagerank = weighted_pagerank(friend_digraph(graph.graph))
+    rows = rank_centralities(friends, pagerank, sorted(graph.scores), limit)
+    agreement = {row["customer_id"]: row["times_in_top_n"] for row in rows}
+    columns = ["Customer", *CENTRALITIES, f"Times in top {limit}"]
+    table = {"columns": columns, "rows": [[row[key] for key in ("customer_id", *CENTRALITIES, "times_in_top_n")] for row in rows[:limit]]}
+    url = _save_view(
+        tool_context, graph, set(friends), "centralities.html", "Centrality agreement",
+        table, color_by="times_in_top_n", values=agreement,
+    )
     return {
         "status": "ok",
-        "count": len(bridges),
-        "bridges": bridges,
+        "top_n": limit,
+        "customers": rows[:limit],
+        "metric_notes": _load_config()["metric_notes"],
+        "view_url": url,
         "card": {
-            "title": "Bridge customers",
-            "subtitle": "Customers linking two or more communities, by betweenness",
-            "table": {
-                "columns": ["Customer", "Betweenness", "Communities"],
-                "rows": [[b["customer_id"], b["betweenness"], b["communities_touched"]] for b in bridges],
-            },
+            "title": "Centrality agreement",
+            "subtitle": f"Rank per measure (1 = highest) · agreement = times in the top {limit}",
+            "fields": {"Open view": url},
+            "table": table,
         },
     }
+
+
+def detect_communities(tool_context: ToolContext, method: str = "louvain") -> dict[str, Any]:
+    """Find friend circles (communities), their promoters, untapped circles, and bridges.
+
+    method: louvain (default), greedy_modularity, or label_propagation. Returns the
+    modularity, each community's size and promoter density, untapped circles (no
+    promoter yet), bridge customers who link circles, and a view coloured by community.
+    """
+    choice = method.strip().lower() or "louvain"
+    if choice not in COMMUNITY_METHODS:
+        return {"error": f"method must be one of: {', '.join(COMMUNITY_METHODS)}."}
+    limits = _load_config()["communities"]
+    graph = _load_graph(tool_context)
+    friends = friend_graph(graph.graph)
+    communities = find_communities(friends, choice, _seed())
+    community_of = community_labels(communities)
+    rows = summarize_communities(communities, graph.scores)
+    listed = [row for row in rows if row["customers"] >= limits["min_customers"]]
+    result = {
+        "status": "ok",
+        "method": choice,
+        "modularity": modularity(friends, communities),
+        "community_count": len(listed),
+        "small_groups": len(rows) - len(listed),
+        "communities": listed,
+        "untapped_circles": [row["community_id"] for row in listed if row["promoters"] == 0],
+        "bridges": find_bridges(friends, community_of, set(graph.scores), limits["bridge_count"]),
+    }
+    card = _communities_card(result)
+    result["view_url"] = _save_view(
+        tool_context, graph, set(friends), f"communities_{choice}.html", card["title"],
+        card["table"], color_by="community", values=community_of,
+    )
+    card["fields"]["Open view"] = result["view_url"]
+    return {**result, "card": card}
 
 
 def validate_promoters_against_survey(tool_context: ToolContext) -> dict[str, Any]:
@@ -218,22 +255,21 @@ def inspect_promoter_graph(
     if focus not in graph.scores:
         return {"error": f"focus_customer_id '{focus}' is not in the graph."}
     node_ids = graph.ego_node_ids(focus) if mode == "ego" else set(graph.graph.nodes)
-    nodes, edges = graph.view_payload(node_ids)
     shown = [row for row in graph.ranked() if row["customer_id"] in node_ids][:10]
-    page = render_graph_html(
-        nodes, edges, "role", f"Promoter graph · {mode} view", f"Focus {focus}", _score_table(shown), focus
+    url = _save_view(
+        tool_context, graph, node_ids, f"inspect_{mode}_{focus}.html",
+        f"Promoter graph · {mode} view", _score_table(shown), focus_id=focus,
     )
-    saved = tool_context.save_artifact(f"inspect_{mode}_{focus}.html", page)
     return {
         "status": "ok",
         "view": mode,
         "focus_customer_id": focus,
-        "view_url": saved["url"],
-        "node_count": len(nodes),
+        "view_url": url,
+        "node_count": len(node_ids),
         "card": {
             "title": "Graph inspector",
             "subtitle": f"{mode} view · focus {focus}",
-            "fields": {"Open view": saved["url"], "Nodes shown": len(nodes), "Edges shown": len(edges)},
+            "fields": {"Open view": url, "Nodes shown": len(node_ids)},
         },
     }
 
@@ -332,6 +368,49 @@ def _describe_dataset(
     return summary, card
 
 
+def _save_view(
+    tool_context: ToolContext,
+    graph: PromoterGraph,
+    node_ids: set[str],
+    filename: str,
+    title: str,
+    table: dict[str, Any],
+    color_by: str = "role",
+    values: dict[str, Any] | None = None,
+    focus_id: str = "",
+) -> str:
+    """Render a graph view, coloured by `values` per node if given, as a chat artifact."""
+    nodes, edges = graph.view_payload(node_ids)
+    if values is not None:
+        for node in nodes:
+            node[color_by] = values.get(node["id"])
+    subtitle = f"Graph from {graph.meta['source']} data · built {graph.meta['built_at']}"
+    page = render_graph_html(nodes, edges, color_by, title, subtitle, table, focus_id)
+    return tool_context.save_artifact(filename, page)["url"]
+
+
+def _communities_card(result: dict[str, Any]) -> dict[str, Any]:
+    """Build the detect_communities card: one row per community, plus bridges."""
+    rows = [
+        [r["community_id"], r["customers"], r["external"], r["promoters"], r["promoter_density"], ", ".join(r["top_members"])]
+        for r in result["communities"]
+    ]
+    bridges = ", ".join(f"{b['customer_id']} ({b['communities_touched']})" for b in result["bridges"])
+    return {
+        "title": f"Friend-Zone communities · {result['method']}",
+        "subtitle": f"{result['community_count']} communities · modularity {result['modularity']}",
+        "fields": {
+            "Untapped circles (no promoter)": ", ".join(result["untapped_circles"]) or "none",
+            "Bridges (circles linked)": bridges or "none",
+            "Small groups not listed": result["small_groups"],
+        },
+        "table": {
+            "columns": ["Community", "Customers", "External", "Promoters", "Density", "Top members"],
+            "rows": rows,
+        },
+    }
+
+
 def _invalid_data_result(source_name: str, data: LoadedDatasets) -> dict[str, Any]:
     """Return the issue list and table when the data cannot be built into a graph."""
     issues = [asdict(issue) for issue in data.issues]
@@ -378,8 +457,8 @@ TOOLS = [
     build_graph,
     find_promoters,
     explain_customer_promoter_score,
-    list_friend_zone_communities,
-    find_bridge_customers,
+    compare_centralities,
+    detect_communities,
     validate_promoters_against_survey,
     inspect_promoter_graph,
 ]

@@ -20,7 +20,7 @@ system_prompt: |
   2. `explain_customer_promoter_score` for score breakdown.
   3. `inspect_promoter_graph` with view='ego' (default) so the user inspects a local neighborhood.
      Only use view='full' if the user explicitly asks for the full hairball.
-  4. `list_friend_zone_communities` and `find_bridge_customers` for structure insights.
+  4. `compare_centralities` and `detect_communities` for structure insights.
   5. `validate_promoters_against_survey` to compare graph labels vs surveyed NPS subset.
 
   Explain plainly: centrality + quality → promoter score; communities = Friend-Zone clusters;

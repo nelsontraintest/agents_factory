@@ -141,3 +141,25 @@ def test_analysis_tools_build_the_graph_on_first_use(context: ToolContext) -> No
     assert explained["detail"]["reach"]["1_hop"]["customers"] > 0
     assert "C0033" in _artifact(context, inspected["view_url"])
     assert promoter_tools.explain_customer_promoter_score(context, "C9999")["error"]
+
+
+def test_compare_centralities_ranks_and_saves_an_agreement_view(context: ToolContext) -> None:
+    """Rows come sorted by agreement, with a rank per measure and a saved HTML view."""
+    result = promoter_tools.compare_centralities(context, top_n=5)
+
+    counts = [row["times_in_top_n"] for row in result["customers"]]
+    assert len(counts) == 5 and counts == sorted(counts, reverse=True)
+    assert set(result["metric_notes"]) == set(promoter_tools.CENTRALITIES)
+    assert "times_in_top_n" in _artifact(context, result["view_url"])
+
+
+def test_detect_communities_finds_the_low_engagement_circle_untapped(context: ToolContext) -> None:
+    """The sample's six circles are found, and the C0041-C0048 circle has no promoter."""
+    result = promoter_tools.detect_communities(context, method="louvain")
+
+    untapped = [row for row in result["communities"] if row["community_id"] in result["untapped_circles"]]
+    assert result["community_count"] == 6
+    assert len(untapped) == 1
+    assert set(untapped[0]["top_members"]) <= {f"C00{index}" for index in range(41, 49)}
+    assert "community" in _artifact(context, result["view_url"])
+    assert promoter_tools.detect_communities(context, method="magic")["error"]

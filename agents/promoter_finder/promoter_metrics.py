@@ -1,8 +1,10 @@
-"""Graph analyses on the Friend-Zone graph: communities, bridges, survey overlap."""
+"""Graph analyses on the Friend-Zone graph: centralities, communities, bridges, survey."""
 
 from typing import Any, Callable, Iterable
 
 import networkx as nx
+
+CENTRALITIES = ("degree", "strength", "pagerank", "eigenvector", "betweenness", "closeness", "k_core")
 
 # Each method returns groups of node IDs; seeded ones repeat for the same graph.
 COMMUNITY_METHODS: dict[str, Callable[[nx.Graph, int], Iterable[Iterable[str]]]] = {
@@ -18,7 +20,7 @@ COMMUNITY_METHODS: dict[str, Callable[[nx.Graph, int], Iterable[Iterable[str]]]]
 }
 
 
-def detect_communities(friends: nx.Graph, method: str, seed: int) -> list[set[str]]:
+def find_communities(friends: nx.Graph, method: str, seed: int) -> list[set[str]]:
     """Split the friend graph into communities, largest first, in a stable order."""
     if friends.number_of_edges() == 0:
         groups: Iterable[Iterable[str]] = [{node} for node in friends]
@@ -34,6 +36,64 @@ def community_labels(communities: list[set[str]]) -> dict[str, str]:
         for community_id, members in zip(_ordered_ids(communities), communities)
         for node in members
     }
+
+
+def weighted_pagerank(
+    graph: nx.DiGraph,
+    damping: float = 0.85,
+    max_iter: int = 50,
+    tol: float = 1e-6,
+) -> dict[str, float]:
+    """Weighted PageRank by power iteration (nx.pagerank needs SciPy, not installed)."""
+    nodes = list(graph.nodes())
+    if not nodes:
+        return {}
+    count = len(nodes)
+    rank = {node: 1.0 / count for node in nodes}
+    out_weight = {node: graph.out_degree(node, weight="weight") for node in nodes}
+    for _ in range(max_iter):
+        dangling = sum(rank[node] for node in nodes if out_weight[node] == 0)
+        new_rank = {node: (1.0 - damping + damping * dangling) / count for node in nodes}
+        for source, target, data in graph.edges(data=True):
+            new_rank[target] += damping * rank[source] * data["weight"] / out_weight[source]
+        change = sum(abs(new_rank[node] - rank[node]) for node in nodes)
+        rank = new_rank
+        if change < tol:
+            break
+    return rank
+
+
+def rank_centralities(
+    friends: nx.Graph,
+    pagerank: dict[str, float],
+    customer_ids: list[str],
+    top_n: int,
+) -> list[dict[str, Any]]:
+    """Rank customers on every centrality and count how often each is in the top N."""
+    values = {
+        "degree": dict(friends.degree()),
+        "strength": dict(friends.degree(weight="weight")),
+        "pagerank": pagerank,
+        "eigenvector": nx.eigenvector_centrality(friends, max_iter=1000, weight="weight"),
+        "betweenness": betweenness(friends),
+        "closeness": nx.closeness_centrality(friends, distance="distance"),
+        "k_core": nx.core_number(friends),
+    }
+    ranks = {name: _competition_ranks(values[name], customer_ids) for name in CENTRALITIES}
+    rows = []
+    for cid in customer_ids:
+        row: dict[str, Any] = {"customer_id": cid, **{name: ranks[name][cid] for name in CENTRALITIES}}
+        row["times_in_top_n"] = sum(ranks[name][cid] <= top_n for name in CENTRALITIES)
+        rows.append(row)
+    rows.sort(key=lambda row: (-row["times_in_top_n"], row["pagerank"], row["customer_id"]))
+    return rows
+
+
+def modularity(friends: nx.Graph, communities: list[set[str]]) -> float:
+    """How much more tightly linked the communities are inside than chance (-0.5 to 1)."""
+    if friends.number_of_edges() == 0:
+        return 0.0
+    return round(nx.community.modularity(friends, communities, weight="weight"), 4)
 
 
 def betweenness(friends: nx.Graph) -> dict[str, float]:
@@ -109,6 +169,15 @@ def survey_overlap(scores: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "false_positives": false_pos,
         "false_negatives": false_neg,
     }
+
+
+def _competition_ranks(values: dict[str, float], ids: list[str]) -> dict[str, int]:
+    """Rank 1 is the highest value; tied values share the better rank (1, 2, 2, 4)."""
+    ordered = sorted((round(values[node], 9) for node in ids), reverse=True)
+    first_position: dict[float, int] = {}
+    for position, value in enumerate(ordered, start=1):
+        first_position.setdefault(value, position)
+    return {node: first_position[round(values[node], 9)] for node in ids}
 
 
 def _ordered_ids(communities: list[set[str]]) -> list[str]:

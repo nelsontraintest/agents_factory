@@ -78,6 +78,19 @@ scoring:
   default_top_n: 10             # Default number of rows to return
   hard_max_top_n: 25            # Safety cap for top_n requests
 
+communities:
+  min_customers: 3              # Smaller groups (e.g. isolated customers) are counted, not listed
+  bridge_count: 5               # Bridge customers returned by detect_communities
+
+metric_notes:                   # One plain sentence per metric, returned with the results
+  degree: "How many different people the customer is directly linked to."
+  strength: "The total strength of those links: transfers, shared merchants, and households."
+  pagerank: "How much money and ties flow toward the customer from other well-linked people."
+  eigenvector: "Whether the customer's friends are themselves well connected."
+  betweenness: "How often the customer sits on the shortest path between two other people, like a go-between."
+  closeness: "How few strong-tie steps the customer needs to reach everyone else."
+  k_core: "The deepest tight-knit group the customer belongs to, where everyone has at least k links inside it."
+
 storage:
   output_folder: "output/promoter_finder"   # Built graph data; not served by the Playground
   graph_json_name: "graph.json"             # Nodes, edges, scores, and build report
