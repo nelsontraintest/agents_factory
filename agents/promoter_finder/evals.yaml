@@ -1,0 +1,67 @@
+# Eval cases for the Promoter Finder. Run: python scripts/eval_agent.py promoter_finder
+#
+# Prerequisite: the evals read output/promoter_finder/graph.json, and build_graph is
+# blocked here, so build that file from the committed sample data first (outside the
+# eval), e.g. by asking the agent "build the graph from the sample data" in the
+# Playground, or by calling build_graph(source="sample") from Python.
+#
+# Expected values, printed by calling the tools on that graph (not worked out by hand):
+#   top promoter C0033 (0.9962); C0025 scores 0.841; find_promoters(top_n=10) returns
+#   the 6 Promoters, average 0.8043
+#   compare_centralities(10): C0025 and C0029 are in the top 10 on 7 of 7 measures
+#   detect_communities(louvain): 6 communities, untapped circle COMM-06, modularity 0.7324
+#   predict_relationships(): top pair C0017-C0024 (Adamic-Adar 3.8709), referral target C0024
+#   find_bill_split_hosts(6): top host C0017 with 6 bill splits and 7 distinct friends
+#   compare_layers(10): card vs payme top 10 share 5 customers, Jaccard overlap 0.3333
+#   describe_input_format(): customers, payme_transfers, card_transactions, households, survey
+#
+# Each case runs in a new session. expect_tools must each be called at least once;
+# reply_contains must all appear in the reply (case-insensitive).
+
+blocked_tools: [build_graph, save_shortlist]   # Rewrite graph.json / the shortlist database
+
+cases:
+  - name: "what to upload"
+    prompt: "I want to use my own data. Which files should I upload?"
+    expect_tools: [describe_input_format]
+    reply_contains: ["payme_transfers.csv"]
+
+  - name: "top promoter"
+    prompt: "Who is the single most likely Promoter?"
+    expect_tools: [find_promoters]
+    reply_contains: ["C0033"]
+
+  - name: "explain one score"
+    prompt: "Why does customer C0025 have a high promoter score?"
+    expect_tools: [explain_customer_promoter_score]
+    reply_contains: ["0.84"]
+
+  - name: "centrality agreement"
+    prompt: "Compare the centrality measures. Which customers are in the top 10 on the most measures?"
+    expect_tools: [compare_centralities]
+    reply_contains: ["C0025", "C0029"]
+
+  - name: "untapped circle"
+    prompt: "Find the friend circles with louvain. Is there a circle with no Promoter?"
+    expect_tools: [detect_communities]
+    reply_contains: ["COMM-06"]
+
+  - name: "predicted tie"
+    prompt: "Which two people are most likely to know each other but are not linked yet?"
+    expect_tools: [predict_relationships]
+    reply_contains: ["C0017", "C0024"]
+
+  - name: "bill-split host"
+    prompt: "Who hosts the most group meals that friends pay back over PayMe?"
+    expect_tools: [find_bill_split_hosts]
+    reply_contains: ["C0017"]
+
+  - name: "layer overlap"
+    prompt: "How much do the card-only and PayMe-only top 10 Promoter lists overlap?"
+    expect_tools: [compare_layers]
+    reply_contains: ["0.33"]
+
+  - name: "average with the sandbox"
+    prompt: "Use Python to compute the average promoter score of the top 10 Promoters."
+    expect_tools: [find_promoters, run_python]
+    reply_contains: ["0.80"]

@@ -1,0 +1,62 @@
+"""Tools for the $name agent. Replace these examples with its real tools."""
+
+from collections import Counter
+from typing import Any
+
+from app.models import ToolContext
+
+# How many of the most common words count_words lists in its card table.
+TOP_WORD_COUNT = 5
+
+# Punctuation stripped from the ends of each word before counting.
+WORD_PUNCTUATION = ".,!?;:\"'()"
+
+
+def count_words(text: str) -> dict[str, Any]:
+    """Count the words in a piece of text and list the most common ones."""
+    words = [word.strip(WORD_PUNCTUATION).lower() for word in text.split()]
+    words = [word for word in words if word]
+    if not words:
+        return {"error": "Please provide some text to count."}
+
+    # A card renders as a rich panel in the Playground chat; a table is optional.
+    top_words = Counter(words).most_common(TOP_WORD_COUNT)
+    return {
+        "word_count": len(words),
+        "unique_words": len(set(words)),
+        "card": {
+            "title": f"{len(words)} words",
+            "subtitle": f"{len(set(words))} unique",
+            "fields": {"Longest word": max(words, key=len)},
+            "table": {
+                "columns": ["Word", "Count"],
+                "rows": [[word, count] for word, count in top_words],
+            },
+        },
+    }
+
+
+def add_session_note(note: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Add a note to this chat's scratchpad and return every note so far."""
+    clean_note = note.strip()
+    if not clean_note:
+        return {"error": "Please provide a note to add."}
+
+    # tool_context.state is saved after each turn and shown in the State tab.
+    notes = tool_context.state.setdefault("notes", [])
+    notes.append(clean_note)
+    rows = [[number, text] for number, text in enumerate(notes, start=1)]
+    return {
+        "note_count": len(notes),
+        "notes": notes,
+        "card": {
+            "title": "Session notes",
+            "subtitle": f"{len(notes)} note(s) in this chat",
+            "table": {"columns": ["#", "Note"], "rows": rows},
+        },
+    }
+
+
+# Every function in TOOLS is registered for this agent, after which the loader
+# adds the builtin tools named in agent.yaml.
+TOOLS = [count_words, add_session_note]

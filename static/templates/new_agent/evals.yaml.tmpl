@@ -1,0 +1,16 @@
+# Eval cases for the $name agent. Run: python scripts/eval_agent.py $agent_id
+# Each case runs in a new session. expect_tools must each be called at least once;
+# reply_contains must all appear in the reply (case-insensitive).
+
+blocked_tools: []   # Tools that write real files or databases; stubbed during evals
+
+cases:
+  - name: "count words"
+    prompt: "How many words are in this sentence: the quick brown fox jumps"
+    expect_tools: [count_words]
+    reply_contains: ["5"]
+
+  - name: "add a session note"
+    prompt: "Add a note: call the bank on Friday."
+    expect_tools: [add_session_note]
+    reply_contains: ["bank"]
