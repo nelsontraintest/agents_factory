@@ -1,0 +1,20 @@
+# Eval cases for the Weather & Travel Helper. Run: python scripts/eval_agent.py weather_helper
+# Each case runs in a new session. expect_tools must each be called at least once;
+# reply_contains must all appear in the reply (case-insensitive).
+
+blocked_tools: [save_travel_note]   # Writes output/weather_helper_notes.json; stubbed during evals
+
+cases:
+  - name: "live weather lookup"
+    prompt: "What's the weather in Tokyo right now?"
+    expect_tools: [get_live_weather]
+    reply_contains: ["Tokyo"]
+
+  - name: "list saved notes"
+    prompt: "Show me my saved travel notes."
+    expect_tools: [list_travel_notes]
+
+  - name: "remember a preference"
+    prompt: "Remember that I prefer warm weather above 22C."
+    expect_tools: [remember_user_fact]
+    reply_contains: ["22"]

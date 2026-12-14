@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>How new_agent.py scaffolds an agent</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f4f5;
+      --card: #ffffff;
+      --text: #18181b;
+      --muted: #52525b;
+      --border: #d4d4d8;
+      --btn: #27272a;
+      --btn-text: #fafafa;
+      --code-bg: #f4f4f5;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #09090b;
+        --card: #18181b;
+        --text: #fafafa;
+        --muted: #a1a1aa;
+        --border: #3f3f46;
+        --btn: #fafafa;
+        --btn-text: #18181b;
+        --code-bg: #09090b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 24px;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 500;
+      margin: 0 0 8px;
+    }
+    .lede {
+      color: var(--muted);
+      margin: 0 0 20px;
+      font-size: 0.95rem;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--btn);
+      color: var(--btn-text);
+      border-color: transparent;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .step-label {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      min-height: 260px;
+      overflow: hidden;
+    }
+    .card h2 {
+      font-size: 1.1rem;
+      font-weight: 500;
+      margin: 0 0 4px;
+    }
+    .card .subtitle {
+      color: var(--muted);
+      font-size: 0.875rem;
+      margin: 0 0 12px;
+    }
+    .card p {
+      margin: 0;
+    }
+    pre {
+      margin: 14px 0 0;
+      padding: 12px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      white-space: pre-wrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      line-height: 1.4;
+    }
+    .panel {
+      transition: transform 280ms ease;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .panel { transition: none; }
+    }
+    .note {
+      margin-top: 16px;
+      color: var(--muted);
+      font-size: 0.875rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>How <code>new_agent.py</code> scaffolds an agent</h1>
+    <p class="lede">Click Next to walk the path from your prompt to a saved file.</p>
+
+    <div class="controls">
+      <button type="button" id="prev">Back</button>
+      <button type="button" class="primary" id="next">Next</button>
+      <span class="step-label" id="step-label" aria-live="polite">1 / 6</span>
+    </div>
+
+    <section class="card" aria-label="Scaffold flow steps">
+      <div class="panel" id="panel">
+        <h2 id="title"></h2>
+        <p class="subtitle" id="subtitle"></p>
+        <p id="body"></p>
+        <pre id="code"></pre>
+      </div>
+    </section>
+
+    <p class="note">
+      Correction to remember: the coding agent passes <code>agent_id</code> on the CLI.
+      It does not edit <code>settings.yaml</code>. The scaffolder fills
+      <code>agents/$agent_id/…</code> when writing files.
+    </p>
+  </main>
+
+  <script>
+    const steps = [
+      {
+        title: "You ask for a new agent",
+        subtitle: "Skill match",
+        body: "Your prompt is matched to the new-agent skill description. The coding agent reads that SKILL.md.",
+        code: 'You: "Create promoter_finder from the brief"'
+      },
+      {
+        title: "Coding agent runs CLI",
+        subtitle: "Passes arguments",
+        body: "It chooses the arguments and runs the script. It does not edit settings.yaml.",
+        code: ".venv/bin/python scripts/new_agent.py promoter_finder \\\n  --name \"Promoter Finder\" \\\n  --description \"Builds a Friend-Zone graph…\""
+      },
+      {
+        title: "Script builds values",
+        subtitle: "AgentScaffolder",
+        body: "new_agent.py creates AgentScaffolder and builds a values dict from those CLI args.",
+        code: "values = {\n  agent_id: \"promoter_finder\",\n  name: \"Promoter Finder\",\n  name_yaml: '\"Promoter Finder\"',\n  description_yaml: '\"Builds…\"'\n}"
+      },
+      {
+        title: "Read .tmpl as text",
+        subtitle: "Plain string",
+        body: "The method reads agent.yaml.tmpl as normal text. No YAML parsing yet.",
+        code: "name: $name_yaml\ndescription: $description_yaml\n…\nYou are $name …"
+      },
+      {
+        title: "Replace placeholders",
+        subtitle: "string.Template",
+        body: "substitute(values) fills every $placeholder in the template text.",
+        code: "name: \"Promoter Finder\"\ndescription: \"Builds a Friend-Zone graph…\"\n…\nYou are Promoter Finder …"
+      },
+      {
+        title: "Save using settings path",
+        subtitle: "Scaffolder fills $agent_id",
+        body: "settings.yaml only stores the path pattern. The scaffolder fills $agent_id from the CLI arg, then writes the file.",
+        code: "settings pattern:\n  agents/$agent_id/agent.yaml\n\nbecomes:\n  agents/promoter_finder/agent.yaml"
+      }
+    ];
+
+    let i = 0;
+    const title = document.getElementById("title");
+    const subtitle = document.getElementById("subtitle");
+    const body = document.getElementById("body");
+    const code = document.getElementById("code");
+    const label = document.getElementById("step-label");
+    const panel = document.getElementById("panel");
+    const prev = document.getElementById("prev");
+    const next = document.getElementById("next");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function paint() {
+      const s = steps[i];
+      title.textContent = s.title;
+      subtitle.textContent = s.subtitle;
+      body.textContent = s.body;
+      code.textContent = s.code;
+      label.textContent = (i + 1) + " / " + steps.length;
+      prev.disabled = i === 0;
+      next.textContent = i === steps.length - 1 ? "Replay" : "Next";
+    }
+
+    function go(delta) {
+      if (delta > 0 && i === steps.length - 1) i = 0;
+      else i = Math.max(0, Math.min(steps.length - 1, i + delta));
+      if (!reduce) {
+        panel.style.transform = "translateX(8px)";
+        requestAnimationFrame(() => {
+          panel.style.transform = "translateX(0)";
+        });
+      }
+      paint();
+    }
+
+    prev.addEventListener("click", () => go(-1));
+    next.addEventListener("click", () => go(1));
+    paint();
+  </script>
+</body>
+</html>

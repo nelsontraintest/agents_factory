@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KODAKLAB · Agent Factory</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --kodak-yellow: #ffc61a;
+      --kodak-gold: #e6a800;
+      --kodak-red: #c8102e;
+      --kodak-black: #12100c;
+      --kodak-ink: #1c1812;
+      --paper: #f3e6c4;
+      --paper-deep: #e8d4a4;
+      --ember: #ff7a18;
+      --muted: #6e5c3d;
+      --ok: #2f7d4a;
+      --err: #c8102e;
+      --grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      color: var(--kodak-ink);
+      font-family: "IBM Plex Sans", sans-serif;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(255, 198, 26, 0.55), transparent 42%),
+        radial-gradient(circle at 88% 8%, rgba(200, 16, 46, 0.28), transparent 36%),
+        linear-gradient(145deg, #1a150f 0%, #2a2116 38%, #3a2c18 100%);
+      display: grid;
+      grid-template-columns: 286px 1fr 330px;
+      gap: 0;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.14;
+      background-image: var(--grain);
+      background-size: 180px 180px;
+      mix-blend-mode: overlay;
+      z-index: 50;
+      animation: grain-shift 1.8s steps(2) infinite;
+    }
+
+    @keyframes grain-shift {
+      0% { transform: translate(0, 0); }
+      50% { transform: translate(-1.5%, 1%); }
+      100% { transform: translate(1%, -1%); }
+    }
+
+    aside, main {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      position: relative;
+      z-index: 1;
+    }
+
+    .sidebar, .inspector, .chat-header, .composer {
+      background: linear-gradient(180deg, var(--paper) 0%, var(--paper-deep) 100%);
+    }
+
+    .sidebar {
+      border-right: 4px solid var(--kodak-black);
+      padding: 18px 16px;
+      gap: 16px;
+      overflow-y: auto;
+      box-shadow: inset -10px 0 0 rgba(200, 16, 46, 0.12);
+    }
+
+    .inspector {
+      border-left: 4px solid var(--kodak-black);
+      padding: 16px;
+      gap: 12px;
+      overflow-y: auto;
+      box-shadow: inset 10px 0 0 rgba(255, 198, 26, 0.18);
+    }
+
+    .brand-lockup {
+      background: var(--kodak-black);
+      color: var(--kodak-yellow);
+      padding: 14px 12px 12px;
+      border: 3px solid var(--kodak-red);
+      box-shadow: 6px 6px 0 var(--kodak-red);
+      animation: brand-pop 0.55s cubic-bezier(0.2, 1.4, 0.3, 1) both;
+    }
+
+    @keyframes brand-pop {
+      from { transform: translateY(10px) scale(0.96); opacity: 0; }
+      to { transform: none; opacity: 1; }
+    }
+
+    .brand-kicker {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10px;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--kodak-red);
+      margin-bottom: 4px;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: "Anton", sans-serif;
+      font-size: 28px;
+      letter-spacing: 0.04em;
+      line-height: 0.95;
+      color: var(--kodak-yellow);
+      text-transform: uppercase;
+    }
+
+    .brand-sub {
+      margin-top: 6px;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      color: #f3e6c4;
+      letter-spacing: 0.08em;
+    }
+
+    h2 {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: var(--kodak-red);
+      margin: 0 0 8px;
+    }
+
+    label {
+      display: block;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    select, input, textarea, button {
+      font: inherit;
+      color: var(--kodak-ink);
+      border-radius: 0;
+      border: 2px solid var(--kodak-black);
+      background: #fff8e7;
+    }
+
+    select, input {
+      width: 100%;
+      padding: 9px 10px;
+      font-size: 13px;
+    }
+
+    button {
+      cursor: pointer;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-family: "IBM Plex Mono", monospace;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+    }
+
+    button:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0 var(--kodak-black);
+    }
+
+    button.primary {
+      background: var(--kodak-yellow);
+      border-color: var(--kodak-black);
+      color: var(--kodak-black);
+      font-weight: 600;
+      box-shadow: 4px 4px 0 var(--kodak-red);
+    }
+
+    button.primary:hover {
+      background: #ffe066;
+    }
+
+    button.primary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .row { display: flex; gap: 8px; align-items: center; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 4px 8px;
+      background: #fff8e7;
+      border: 2px solid var(--kodak-black);
+      color: var(--muted);
+    }
+
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 0 2px rgba(47, 125, 74, 0.25); }
+    .dot.err { background: var(--err); }
+
+    .desc {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-top: 6px;
+    }
+
+    .tool-item, .session-item, .memory-item, .trace-card, .artifact-item, .rich-card {
+      background: #fff8e7;
+      border: 2px solid var(--kodak-black);
+      border-radius: 0;
+      padding: 9px 10px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+      box-shadow: 3px 3px 0 rgba(28, 24, 18, 0.18);
+    }
+
+    .tool-name {
+      font-family: "IBM Plex Mono", monospace;
+      color: var(--kodak-red);
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .tool-desc { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+    .session-item { cursor: pointer; }
+    .session-item.active {
+      background: var(--kodak-yellow);
+      border-color: var(--kodak-black);
+      box-shadow: 4px 4px 0 var(--kodak-red);
+    }
+
+    main {
+      background:
+        repeating-linear-gradient(
+          90deg,
+          #100e0b 0 14px,
+          #1c1812 14px 18px,
+          #100e0b 18px 32px
+        );
+      padding: 14px 0;
+    }
+
+    .film-stage {
+      flex: 1;
+      min-height: 0;
+      margin: 0 18px;
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, #f7ecd0 0%, #efe0b8 100%);
+      border: 3px solid var(--kodak-black);
+      box-shadow:
+        0 0 0 8px rgba(255, 198, 26, 0.18),
+        10px 14px 0 rgba(0, 0, 0, 0.35);
+      overflow: hidden;
+      animation: stage-in 0.6s ease both;
+    }
+
+    @keyframes stage-in {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    .chat-header {
+      padding: 12px 16px;
+      border-bottom: 3px solid var(--kodak-black);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background:
+        linear-gradient(90deg, var(--kodak-yellow) 0 28%, var(--paper) 28% 100%);
+    }
+
+    #chat-agent-name {
+      font-family: "Anton", sans-serif;
+      font-size: 22px;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background:
+        radial-gradient(circle at 50% 0%, rgba(255, 198, 26, 0.18), transparent 45%),
+        linear-gradient(180deg, #fbf3dd, #f0e2bc);
+    }
+
+    .msg {
+      max-width: 82%;
+      padding: 12px 14px;
+      border: 2px solid var(--kodak-black);
+      line-height: 1.5;
+      font-size: 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      animation: msg-in 0.28s ease both;
+    }
+
+    @keyframes msg-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: var(--kodak-yellow);
+      color: var(--kodak-black);
+      font-weight: 600;
+      box-shadow: 4px 4px 0 var(--kodak-red);
+    }
+
+    .msg.assistant {
+      align-self: flex-start;
+      background: #fffaf0;
+      box-shadow: 4px 4px 0 rgba(28, 24, 18, 0.2);
+    }
+
+    .msg.error {
+      align-self: flex-start;
+      background: #ffe4e4;
+      border-color: var(--kodak-red);
+      color: #7a0a1c;
+    }
+
+    .cards-wrap { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+    .rich-card h3 {
+      margin: 0 0 4px;
+      font-family: "Anton", sans-serif;
+      font-size: 18px;
+      letter-spacing: 0.03em;
+      color: var(--kodak-red);
+      text-transform: uppercase;
+    }
+    .rich-card .sub { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+    .rich-card img { width: 100%; margin-bottom: 8px; border: 2px solid var(--kodak-black); }
+    .rich-field {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      padding: 4px 0;
+      border-top: 1px solid rgba(28, 24, 18, 0.12);
+    }
+    .rich-field span:first-child { color: var(--muted); }
+    .card-table-wrap { overflow-x: auto; margin-top: 8px; }
+    .card-table {
+      border-collapse: collapse;
+      width: 100%;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+    .card-table th {
+      background: var(--kodak-black);
+      color: var(--kodak-yellow);
+      text-align: left;
+      padding: 4px 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-size: 10px;
+    }
+    .card-table td {
+      padding: 4px 8px;
+      border-top: 1px solid rgba(28, 24, 18, 0.12);
+    }
+    .card-table tr:nth-child(even) td { background: rgba(255, 198, 26, 0.12); }
+
+    .examples {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 16px 0;
+      background: var(--paper);
+      border-top: 2px dashed rgba(28, 24, 18, 0.25);
+    }
+
+    .example-chip {
+      font-size: 11px;
+      padding: 7px 10px;
+      background: #fff8e7;
+      border: 2px solid var(--kodak-black);
+      color: var(--muted);
+      font-family: "IBM Plex Mono", monospace;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+
+    .example-chip:hover {
+      color: var(--kodak-ink);
+      background: var(--kodak-yellow);
+      border-color: var(--kodak-black);
+    }
+
+    .composer {
+      padding: 12px 16px;
+      border-top: 3px solid var(--kodak-black);
+      display: flex;
+      gap: 10px;
+      align-items: stretch;
+    }
+
+    .composer textarea {
+      flex: 1;
+      resize: none;
+      padding: 10px 12px;
+      font-size: 14px;
+      min-height: 48px;
+      max-height: 140px;
+      background: #fffaf0;
+    }
+
+    .tabs { display: flex; gap: 6px; }
+    .tab-btn {
+      flex: 1;
+      text-align: center;
+      background: #fff8e7;
+      color: var(--muted);
+      padding: 7px 4px;
+      font-size: 10.5px;
+    }
+    .tab-btn.active {
+      background: var(--kodak-yellow);
+      color: var(--kodak-black);
+      border-color: var(--kodak-black);
+      font-weight: 600;
+      box-shadow: 3px 3px 0 var(--kodak-red);
+    }
+
+    .trace-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+
+    .badge {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10px;
+      padding: 3px 7px;
+      font-weight: 600;
+      border: 1.5px solid var(--kodak-black);
+      text-transform: uppercase;
+    }
+    .badge.ok { background: #d9f0e0; color: var(--ok); }
+    .badge.err { background: #ffd3d8; color: var(--err); }
+
+    pre {
+      margin: 4px 0 0;
+      padding: 8px;
+      background: var(--kodak-black);
+      color: var(--kodak-yellow);
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .artifact-item img {
+      width: 100%;
+      margin-top: 6px;
+      border: 2px solid var(--kodak-black);
+      background: #fff;
+    }
+
+    .memory-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .memory-del {
+      padding: 2px 7px;
+      font-size: 11px;
+      color: var(--err);
+      background: #fff0f0;
+    }
+    .empty {
+      color: var(--muted);
+      font-size: 12.5px;
+      font-style: italic;
+    }
+
+    .film-caption {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--kodak-yellow);
+      text-align: center;
+      padding: 8px 0 0;
+    }
+
+    @media (max-width: 980px) {
+      body { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; height: auto; min-height: 100vh; overflow: auto; }
+      .sidebar, .inspector { border: none; box-shadow: none; }
+      main { padding: 8px 0 16px; }
+      .film-stage { margin: 0 10px; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand-lockup">
+      <div class="brand-kicker">ISO 400 · COLOR NEGATIVE</div>
+      <h1 id="app-title">KODAKLAB</h1>
+      <div class="brand-sub">AGENT FACTORY · 1994</div>
+    </div>
+
+    <div class="row">
+      <span class="pill"><span id="ollama-dot" class="dot"></span><span id="ollama-status">Checking Ollama...</span></span>
+      <button id="refresh-btn" title="Reload agents from agents/ folder">Reload</button>
+    </div>
+
+    <div>
+      <label for="agent-select">Active Agent</label>
+      <select id="agent-select"></select>
+      <div id="agent-desc" class="desc"></div>
+    </div>
+
+    <div>
+      <label for="model-select">Ollama Model</label>
+      <select id="model-select"></select>
+    </div>
+
+    <div>
+      <h2>Tools</h2>
+      <div id="tools-list"></div>
+    </div>
+
+    <div>
+      <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+        <h2 style="margin: 0;">Sessions</h2>
+        <button id="new-session-btn" style="padding: 4px 8px; font-size: 11px;">+ New</button>
+      </div>
+      <div id="sessions-list"></div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="film-caption">◆ EXPOSED FRAME · DO NOT BEND ◆</div>
+    <div class="film-stage">
+      <div class="chat-header">
+        <div>
+          <strong id="chat-agent-name">Select an agent</strong>
+          <span id="chat-session-label" style="color: var(--muted); font-size: 12px; margin-left: 8px; font-family: 'IBM Plex Mono', monospace;"></span>
+        </div>
+        <span id="chat-model-badge" class="pill"></span>
+      </div>
+
+      <div id="messages" class="messages">
+        <div class="empty">Pick an agent on the left and send a message—or click an example prompt below.</div>
+      </div>
+
+      <div id="examples" class="examples"></div>
+
+      <div class="composer">
+        <textarea id="prompt-input" rows="1" placeholder="Ask the lab anything... (Enter to send)"></textarea>
+        <input id="upload-input" type="file" multiple hidden />
+        <button id="upload-btn" title="Upload data files this agent can read in every chat">Upload</button>
+        <button id="send-btn" class="primary">Expose</button>
+      </div>
+    </div>
+  </main>
+
+  <aside class="inspector">
+    <div class="tabs">
+      <button id="tab-traces" class="tab-btn active">Traces</button>
+      <button id="tab-state" class="tab-btn">State</button>
+      <button id="tab-artifacts" class="tab-btn">Artifacts</button>
+      <button id="tab-memory" class="tab-btn">Memory</button>
+    </div>
+
+    <div id="panel-traces">
+      <div class="empty">Tool calls and timings from each turn will appear here.</div>
+    </div>
+
+    <div id="panel-state" style="display: none;"></div>
+
+    <div id="panel-artifacts" style="display: none;"></div>
+
+    <div id="panel-memory" style="display: none;">
+      <div class="row" style="margin-bottom: 10px;">
+        <input id="memory-input" type="text" placeholder="Add a fact to remember..." />
+        <button id="memory-add-btn">Add</button>
+      </div>
+      <div id="memories-list"></div>
+    </div>
+  </aside>
+
+  <script>
+    const state = {
+      agents: [],
+      models: [],
+      activeAgent: null,
+      sessionId: createSessionId(),
+      traces: [],
+      sessionState: {},
+      artifacts: [],
+      uploads: [],
+      sending: false,
+    };
+
+    const PANEL_TABS = ["traces", "state", "artifacts", "memory"];
+    const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg)$/i;
+
+    const el = {
+      appTitle: document.getElementById("app-title"),
+      ollamaDot: document.getElementById("ollama-dot"),
+      ollamaStatus: document.getElementById("ollama-status"),
+      refreshBtn: document.getElementById("refresh-btn"),
+      agentSelect: document.getElementById("agent-select"),
+      agentDesc: document.getElementById("agent-desc"),
+      modelSelect: document.getElementById("model-select"),
+      toolsList: document.getElementById("tools-list"),
+      sessionsList: document.getElementById("sessions-list"),
+      newSessionBtn: document.getElementById("new-session-btn"),
+      chatAgentName: document.getElementById("chat-agent-name"),
+      chatSessionLabel: document.getElementById("chat-session-label"),
+      chatModelBadge: document.getElementById("chat-model-badge"),
+      messages: document.getElementById("messages"),
+      examples: document.getElementById("examples"),
+      promptInput: document.getElementById("prompt-input"),
+      sendBtn: document.getElementById("send-btn"),
+      uploadInput: document.getElementById("upload-input"),
+      uploadBtn: document.getElementById("upload-btn"),
+      panelTraces: document.getElementById("panel-traces"),
+      panelState: document.getElementById("panel-state"),
+      panelArtifacts: document.getElementById("panel-artifacts"),
+      memoryInput: document.getElementById("memory-input"),
+      memoryAddBtn: document.getElementById("memory-add-btn"),
+      memoriesList: document.getElementById("memories-list"),
+    };
+
+    function createSessionId() {
+      return "sess-" + Math.random().toString(36).slice(2, 10);
+    }
+
+    async function loadInitialData() {
+      await Promise.all([loadModels(), loadAgents()]);
+    }
+
+    async function loadModels() {
+      const res = await fetch("/api/models");
+      const data = await res.json();
+      state.models = data.models || [];
+      el.ollamaDot.className = "dot " + (data.online ? "ok" : "err");
+      el.ollamaStatus.textContent = data.online
+        ? `Ollama (${state.models.length} models)`
+        : "Ollama offline";
+      renderModelSelect();
+    }
+
+    async function loadAgents() {
+      const res = await fetch("/api/agents");
+      const data = await res.json();
+      // Keep the Kodak brand lockup; do not overwrite with plain app_name.
+      state.agents = data.agents || [];
+
+      el.agentSelect.innerHTML = "";
+      if (state.agents.length === 0) {
+        el.agentDesc.textContent = "No agents found in agents/. Add one to get started.";
+        return;
+      }
+
+      for (const agent of state.agents) {
+        const opt = document.createElement("option");
+        opt.value = agent.agent_id;
+        opt.textContent = agent.name;
+        el.agentSelect.appendChild(opt);
+      }
+
+      const previousId = state.activeAgent ? state.activeAgent.agent_id : null;
+      const selected =
+        state.agents.find(a => a.agent_id === previousId) ||
+        state.agents.find(a => a.agent_id === "banyan_research") ||
+        state.agents[0];
+      el.agentSelect.value = selected.agent_id;
+      await selectAgent(selected);
+    }
+
+    function renderModelSelect() {
+      const preferred = state.activeAgent ? state.activeAgent.model : "";
+      const options = new Set(state.models);
+      if (preferred) options.add(preferred);
+
+      el.modelSelect.innerHTML = "";
+      for (const model of options) {
+        const opt = document.createElement("option");
+        opt.value = model;
+        opt.textContent = model;
+        el.modelSelect.appendChild(opt);
+      }
+      if (preferred) el.modelSelect.value = preferred;
+      el.chatModelBadge.textContent = el.modelSelect.value || "no model";
+    }
+
+    async function selectAgent(agent) {
+      state.activeAgent = agent;
+      state.sessionId = createSessionId();
+
+      el.agentDesc.textContent = agent.description;
+      el.chatAgentName.textContent = agent.name;
+      el.chatSessionLabel.textContent = state.sessionId;
+      renderModelSelect();
+      renderTools(agent.tools || []);
+      renderExamples(agent.example_prompts || []);
+      renderEmptyChat();
+      state.uploads = [];
+      showSessionPanels([], {}, []);
+      await Promise.all([loadSessions(), loadMemories(), loadUploads()]);
+    }
+
+    function showSessionPanels(traces, sessionState, artifacts) {
+      state.traces = traces;
+      state.sessionState = sessionState || {};
+      state.artifacts = artifacts || [];
+      renderTraces();
+      renderState();
+      renderArtifacts();
+    }
+
+    function renderTools(tools) {
+      if (tools.length === 0) {
+        el.toolsList.innerHTML = '<div class="empty">No tools configured.</div>';
+        return;
+      }
+      el.toolsList.innerHTML = tools
+        .map(t => `<div class="tool-item"><div class="tool-name">${escapeHtml(t.name)}</div><div class="tool-desc">${escapeHtml(t.description)}</div></div>`)
+        .join("");
+    }
+
+    function renderExamples(examples) {
+      el.examples.innerHTML = "";
+      for (const prompt of examples) {
+        const btn = document.createElement("button");
+        btn.className = "example-chip";
+        btn.textContent = prompt;
+        btn.onclick = () => {
+          el.promptInput.value = prompt;
+          sendMessage();
+        };
+        el.examples.appendChild(btn);
+      }
+    }
+
+    function renderEmptyChat() {
+      el.messages.innerHTML = '<div class="empty">Load a roll with ' + escapeHtml(state.activeAgent.name) + ' — ask below.</div>';
+    }
+
+    function appendMessage(role, text, cards = []) {
+      const empty = el.messages.querySelector(".empty");
+      if (empty) empty.remove();
+
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      div.textContent = text;
+
+      if (cards.length > 0) {
+        const wrap = document.createElement("div");
+        wrap.className = "cards-wrap";
+        for (const card of cards) {
+          wrap.appendChild(buildRichCard(card));
+        }
+        div.appendChild(wrap);
+      }
+
+      el.messages.appendChild(div);
+      el.messages.scrollTop = el.messages.scrollHeight;
+      return div;
+    }
+
+    function buildRichCard(card) {
+      const box = document.createElement("div");
+      box.className = "rich-card";
+      let html = "";
+      if (card.image_url) {
+        html += `<img src="${escapeHtml(card.image_url)}" alt="${escapeHtml(card.title || "card image")}" />`;
+      }
+      if (card.title) html += `<h3>${escapeHtml(card.title)}</h3>`;
+      if (card.subtitle) html += `<div class="sub">${escapeHtml(card.subtitle)}</div>`;
+      if (card.fields && typeof card.fields === "object") {
+        for (const [k, v] of Object.entries(card.fields)) {
+          html += `<div class="rich-field"><span>${escapeHtml(k)}</span><strong>${formatFieldValue(v)}</strong></div>`;
+        }
+      }
+      if (card.table && Array.isArray(card.table.columns) && Array.isArray(card.table.rows)) {
+        html += buildCardTable(card.table);
+      }
+      box.innerHTML = html;
+      return box;
+    }
+
+    function buildCardTable(table) {
+      const head = table.columns.map(column => `<th>${escapeHtml(column)}</th>`).join("");
+      const body = table.rows
+        .filter(row => Array.isArray(row))
+        .map(row => `<tr>${row.map(cell => `<td>${formatFieldValue(cell)}</td>`).join("")}</tr>`)
+        .join("");
+      return `<div class="card-table-wrap"><table class="card-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+
+    function formatFieldValue(value) {
+      const text = String(value);
+      if (/^(https?:\/\/|\/artifacts\/)/i.test(text)) {
+        return `<a href="${escapeHtml(text)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
+      }
+      return escapeHtml(text);
+    }
+
+    async function sendMessage() {
+      if (state.sending || !state.activeAgent) return;
+      const text = el.promptInput.value.trim();
+      if (!text) return;
+
+      state.sending = true;
+      el.sendBtn.disabled = true;
+      el.promptInput.value = "";
+
+      appendMessage("user", text);
+      const thinking = appendMessage("assistant", "Developing...");
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agent_id: state.activeAgent.agent_id,
+            session_id: state.sessionId,
+            message: text,
+            model: el.modelSelect.value || null,
+          }),
+        });
+        const data = await res.json();
+        thinking.remove();
+
+        if (!res.ok) {
+          appendMessage("error", data.detail || "Something went wrong.");
+        } else {
+          appendMessage("assistant", data.reply || "(empty reply)", data.cards || []);
+          showSessionPanels((data.traces || []).concat(state.traces), data.state, data.artifacts);
+          await Promise.all([loadSessions(), loadMemories()]);
+        }
+      } catch (err) {
+        thinking.remove();
+        appendMessage("error", "Request failed: " + err.message);
+      } finally {
+        state.sending = false;
+        el.sendBtn.disabled = false;
+        el.promptInput.focus();
+      }
+    }
+
+    function renderTraces() {
+      if (state.traces.length === 0) {
+        el.panelTraces.innerHTML = '<div class="empty">No tool calls recorded in this session yet.</div>';
+        return;
+      }
+      el.panelTraces.innerHTML = state.traces.map(t => `
+        <div class="trace-card">
+          <div class="trace-head">
+            <span class="tool-name">${escapeHtml(t.tool_name)}</span>
+            <span class="badge ${t.succeeded ? "ok" : "err"}">${t.succeeded ? "OK" : "ERROR"} · ${t.duration_ms}ms</span>
+          </div>
+          <div style="color: var(--muted); font-size: 11px;">Arguments</div>
+          <pre>${escapeHtml(JSON.stringify(t.arguments, null, 2))}</pre>
+          <div style="color: var(--muted); font-size: 11px; margin-top: 6px;">Result</div>
+          <pre>${escapeHtml(JSON.stringify(t.result, null, 2))}</pre>
+        </div>
+      `).join("");
+    }
+
+    function renderState() {
+      if (Object.keys(state.sessionState).length === 0) {
+        el.panelState.innerHTML = '<div class="empty">No session state yet. Tools save it through tool_context.state.</div>';
+        return;
+      }
+      el.panelState.innerHTML = `<pre>${escapeHtml(JSON.stringify(state.sessionState, null, 2))}</pre>`;
+    }
+
+    function renderArtifacts() {
+      const uploads = state.uploads.length === 0
+        ? '<div class="empty">No uploads yet. Use Upload under the chat box; every chat with this agent can read them.</div>'
+        : state.uploads.map(u => `
+          <div class="artifact-item memory-item">
+            <span><span class="tool-name">${escapeHtml(u.filename)}</span> <span class="badge">${formatBytes(u.size_bytes)}</span></span>
+            <button class="memory-del" data-upload="${escapeHtml(u.filename)}" title="Delete this upload">×</button>
+          </div>
+        `).join("");
+      const files = state.artifacts.length === 0
+        ? '<div class="empty">No files saved in this session yet.</div>'
+        : state.artifacts.map(a => `
+          <div class="artifact-item">
+            <div class="trace-head">
+              <a class="tool-name" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(a.filename)}</a>
+              <span class="badge">${formatBytes(a.size_bytes)}</span>
+            </div>
+            ${IMAGE_FILE.test(a.filename) ? `<img src="${escapeHtml(a.url)}" alt="${escapeHtml(a.filename)}" />` : ""}
+          </div>
+        `).join("");
+      el.panelArtifacts.innerHTML =
+        `<h2>Uploads · all chats</h2>${uploads}<h2 style="margin-top: 14px;">This session</h2>${files}`;
+      for (const btn of el.panelArtifacts.querySelectorAll("[data-upload]")) {
+        btn.onclick = () => deleteUpload(btn.dataset.upload);
+      }
+    }
+
+    async function loadUploads() {
+      if (!state.activeAgent) return;
+      const res = await fetch(`/api/uploads/${state.activeAgent.agent_id}`);
+      const data = await res.json();
+      state.uploads = data.uploads || [];
+      el.uploadInput.accept = (data.allowed_extensions || []).join(",");
+      renderArtifacts();
+    }
+
+    async function uploadFiles(files) {
+      if (!state.activeAgent) return;
+      for (const file of files) {
+        const url = `/api/uploads/${state.activeAgent.agent_id}?filename=${encodeURIComponent(file.name)}`;
+        const res = await fetch(url, { method: "POST", body: file });
+        const data = await res.json();
+        if (!res.ok) {
+          appendMessage("error", `Upload failed for ${file.name}: ${data.detail || res.status}`);
+          continue;
+        }
+        state.uploads = data.uploads;
+      }
+      el.uploadInput.value = "";
+      renderArtifacts();
+      showTab("artifacts");
+    }
+
+    async function deleteUpload(filename) {
+      const url = `/api/uploads/${state.activeAgent.agent_id}/${encodeURIComponent(filename)}`;
+      const res = await fetch(url, { method: "DELETE" });
+      const data = await res.json();
+      state.uploads = data.uploads || [];
+      renderArtifacts();
+    }
+
+    function showTab(tab) {
+      for (const other of PANEL_TABS) {
+        document.getElementById(`tab-${other}`).classList.toggle("active", other === tab);
+        document.getElementById(`panel-${other}`).style.display = other === tab ? "block" : "none";
+      }
+    }
+
+    function formatBytes(size) {
+      return size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`;
+    }
+
+    async function loadSessions() {
+      if (!state.activeAgent) return;
+      const res = await fetch(`/api/sessions/${state.activeAgent.agent_id}`);
+      const data = await res.json();
+      const sessions = data.sessions || [];
+      if (sessions.length === 0) {
+        el.sessionsList.innerHTML = '<div class="empty">No past sessions yet.</div>';
+        return;
+      }
+      el.sessionsList.innerHTML = "";
+      for (const s of sessions) {
+        const item = document.createElement("div");
+        item.className = "session-item" + (s.session_id === state.sessionId ? " active" : "");
+        item.innerHTML = `<div style="font-weight: 600;">${escapeHtml(s.preview || s.session_id)}</div><div class="tool-desc">${escapeHtml(s.session_id)}</div>`;
+        item.onclick = () => openSession(s.session_id);
+        el.sessionsList.appendChild(item);
+      }
+    }
+
+    async function openSession(sessionId) {
+      state.sessionId = sessionId;
+      el.chatSessionLabel.textContent = sessionId;
+      const res = await fetch(`/api/sessions/${state.activeAgent.agent_id}/${sessionId}`);
+      const data = await res.json();
+      el.messages.innerHTML = "";
+      let traces = [];
+      for (const msg of data.messages || []) {
+        appendMessage(msg.role, msg.content, msg.cards || []);
+        traces = (msg.traces || []).concat(traces);
+      }
+      showSessionPanels(traces, data.state, data.artifacts);
+      await loadSessions();
+    }
+
+    async function loadMemories() {
+      if (!state.activeAgent) return;
+      const res = await fetch(`/api/memories/${state.activeAgent.agent_id}`);
+      const data = await res.json();
+      const memories = data.memories || [];
+      if (memories.length === 0) {
+        el.memoriesList.innerHTML = '<div class="empty">No memories saved yet. Tell the agent a preference!</div>';
+        return;
+      }
+      el.memoriesList.innerHTML = "";
+      for (const m of memories) {
+        const item = document.createElement("div");
+        item.className = "memory-item";
+        item.innerHTML = `<span>${escapeHtml(m.fact)}</span>`;
+        const del = document.createElement("button");
+        del.className = "memory-del";
+        del.textContent = "×";
+        del.onclick = async () => {
+          await fetch(`/api/memories/${m.id}`, { method: "DELETE" });
+          await loadMemories();
+        };
+        item.appendChild(del);
+        el.memoriesList.appendChild(item);
+      }
+    }
+
+    async function addMemory() {
+      if (!state.activeAgent) return;
+      const fact = el.memoryInput.value.trim();
+      if (!fact) return;
+      await fetch(`/api/memories/${state.activeAgent.agent_id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fact }),
+      });
+      el.memoryInput.value = "";
+      await loadMemories();
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    el.agentSelect.onchange = () => {
+      const found = state.agents.find(a => a.agent_id === el.agentSelect.value);
+      if (found) selectAgent(found);
+    };
+    el.modelSelect.onchange = () => {
+      el.chatModelBadge.textContent = el.modelSelect.value;
+    };
+    el.refreshBtn.onclick = loadInitialData;
+    el.newSessionBtn.onclick = () => {
+      if (!state.activeAgent) return;
+      state.sessionId = createSessionId();
+      el.chatSessionLabel.textContent = state.sessionId;
+      renderEmptyChat();
+      showSessionPanels([], {}, []);
+      loadSessions();
+    };
+    el.sendBtn.onclick = sendMessage;
+    el.promptInput.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+    for (const tab of PANEL_TABS) {
+      document.getElementById(`tab-${tab}`).onclick = () => showTab(tab);
+    }
+    el.memoryAddBtn.onclick = addMemory;
+    el.uploadBtn.onclick = () => el.uploadInput.click();
+    el.uploadInput.onchange = () => uploadFiles(Array.from(el.uploadInput.files));
+
+    loadInitialData();
+  </script>
+</body>
+</html>

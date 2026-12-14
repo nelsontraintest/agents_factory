@@ -1,0 +1,22 @@
+# Eval cases for the Banyan Research Librarian. Run: python scripts/eval_agent.py banyan_research
+# Reads output/banyan_tree.db (40 episodes when written); never syncs.
+# Each case runs in a new session. expect_tools must each be called at least once;
+# reply_contains must all appear in the reply (case-insensitive).
+
+blocked_tools: [sync_new_episodes]   # Downloads captions and writes banyan_tree.db
+
+cases:
+  - name: "library size"
+    prompt: "How many episodes are in my Banyan library?"
+    expect_tools: [library_stats]
+    reply_contains: ["40"]
+
+  - name: "cited data centre answer"
+    prompt: "What have they said about data centres or AI hardware in Asia?"
+    expect_tools: [search_banyan_library]
+    reply_contains: ["youtube.com/watch"]
+
+  - name: "cited India answer"
+    prompt: "Summarise the India diversification discussion and cite the episode."
+    expect_tools: [search_banyan_library]
+    reply_contains: ["India", "youtube.com/watch"]

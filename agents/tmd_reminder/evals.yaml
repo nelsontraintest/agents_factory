@@ -1,0 +1,22 @@
+# Eval cases for the TMD Maturity Reminder. Run: python scripts/eval_agent.py tmd_reminder
+# Reads the active deposits in output/tmd_reminder.db (Chan Tai Man, Wong Mei Ling,
+# Patel Raj when written). Name checks avoid date windows, which shift every day.
+# Each case runs in a new session. expect_tools must each be called at least once;
+# reply_contains must all appear in the reply (case-insensitive).
+
+blocked_tools: [add_tmd_deposit, mark_customer_reminded]   # Both write tmd_reminder.db
+
+cases:
+  - name: "show the book"
+    prompt: "Show me every active TMD in my book."
+    expect_tools: [list_tmd_book]
+    reply_contains: ["Chan Tai Man", "Patel Raj"]
+
+  - name: "draft a renewal reminder"
+    prompt: "Draft a renewal reminder script for Patel Raj's time deposit."
+    expect_tools: [draft_renewal_reminder]
+    reply_contains: ["Patel Raj"]
+
+  - name: "upcoming maturities"
+    prompt: "Which customers have a TMD maturing in the next 14 days?"
+    expect_tools: [list_upcoming_maturities]

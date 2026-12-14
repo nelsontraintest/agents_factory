@@ -1,0 +1,23 @@
+# Settings for the Banyan Research Librarian. Change values here, not in Python code.
+
+playlist:
+  url: "https://www.youtube.com/playlist?list=PLGwUcoTj1_2pHb9BwGJDzK2GN5cg028rF"  # Official Under the Banyan Tree playlist
+  max_playlist_scan: 40   # How many recent playlist entries to inspect during a sync
+
+sync:
+  default_max_new: 8      # Default number of new episodes to ingest per sync call
+  hard_max_new: 20        # Safety cap so one sync cannot flood the network
+  caption_lang: "en"      # Preferred auto-caption language code
+  request_pause_seconds: 1.5  # Pause between episode downloads to reduce rate limits
+
+chunking:
+  target_chars: 700       # Target size of each searchable transcript chunk
+  overlap_chars: 80       # Overlap between consecutive chunks for context continuity
+
+storage:
+  database_file: "output/banyan_tree.db"  # SQLite library path relative to project root
+
+search:
+  default_limit: 5        # Default number of search hits returned to the agent
+  hard_max_limit: 12      # Safety cap on search hits
+  snippet_chars: 320      # Max characters of quote text returned per hit

@@ -1,0 +1,20 @@
+# Configuration for the $name agent, created by scripts/new_agent.py.
+
+name: $name_yaml
+description: $description_yaml
+model: ""   # Ollama model; empty uses ollama.default_model in settings.yaml
+# Shared tools to switch on: memory (remember_user_fact, recall_user_facts across
+# chats) and python_sandbox (run_python for exact math). [] for none.
+builtin_tools: [memory]
+
+system_prompt: |
+  You are $name, a concise and helpful assistant.
+  - Call `count_words` whenever the user wants text measured; never count in your head.
+  - Call `add_session_note` when the user wants to jot something down in this chat.
+  - When the user shares a lasting preference, call `remember_user_fact`.
+  - Keep answers short and easy to scan.
+
+example_prompts:
+  - "How many words are in: the quick brown fox jumps?"
+  - "Add a note: call the bank on Friday."
+  - "Remember that I like short answers."
