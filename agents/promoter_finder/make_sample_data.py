@@ -5,8 +5,9 @@ Run from the project root:
 
 It writes sample_data/*.csv in the datasets format from config.yaml: friend circles
 who share local merchants and PayMe each other, bill splits after group dinners,
-External (non-HSBC) PayMe friends, a few bridge customers, households, and an NPS
-survey for part of the book. The last circle is low-engagement on purpose.
+External (non-HSBC) PayMe friends, a few bridge customers, customer and merchant
+districts, and an NPS survey for part of the book. The last circle is low-engagement
+on purpose.
 """
 
 import csv
@@ -39,7 +40,7 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 
 class SampleBook:
-    """Generate the sample customers, card spend, PayMe transfers, households, survey."""
+    """Generate the sample customers, card spend, PayMe, locations, and survey."""
 
     def __init__(self, settings: dict[str, Any]) -> None:
         """Seed the generator and lay out circles, merchants, bridges, and externals."""
@@ -144,14 +145,40 @@ class SampleBook:
                 for friend in self._rng.sample(self.circles[index], 2):
                     self._payme(friend, external, self._random_time(), self._rng.uniform(100, 600))
 
-    def households(self) -> list[dict[str, Any]]:
-        """The last two members of every circle share a home, plus two more pairs."""
-        pairs = [circle[6:8] for circle in self.circles] + [self.circles[0][4:6], self.circles[2][4:6]]
-        return [
-            {"customer_id": cid, "household_id": f"H{index:03d}"}
-            for index, pair in enumerate(pairs, start=1)
-            for cid in pair
-        ]
+    def customer_locations(self) -> list[dict[str, Any]]:
+        """Each friend circle lives in its own district (small enough for SAME_DISTRICT)."""
+        district_codes = ["HK-TH", "HK-SYP", "HK-MK", "HK-ST", "HK-SK", "HK-TM"]
+        rows = []
+        for index, circle in enumerate(self.circles):
+            district = district_codes[index]
+            for offset, cid in enumerate(circle):
+                rows.append(
+                    {
+                        "customer_id": cid,
+                        "district_id": district,
+                        "building_id": f"{district}-B{(offset // 2) + 1}",
+                        "lat": round(22.25 + index * 0.02, 4),
+                        "lon": round(114.15 + offset * 0.001, 4),
+                    }
+                )
+        return rows
+
+    def merchant_locations(self) -> list[dict[str, Any]]:
+        """Local merchants sit in their circle's district; city merchants have no row."""
+        district_codes = ["HK-TH", "HK-SYP", "HK-MK", "HK-ST", "HK-SK", "HK-TM"]
+        rows = []
+        for index, merchants in enumerate(self.local):
+            district = district_codes[index]
+            for offset, merchant in enumerate(merchants):
+                rows.append(
+                    {
+                        "merchant_id": merchant["merchant_id"],
+                        "district_id": district,
+                        "lat": round(22.251 + index * 0.02, 4),
+                        "lon": round(114.151 + offset * 0.002, 4),
+                    }
+                )
+        return rows
 
     def survey(self) -> list[dict[str, Any]]:
         """Hosts and bridges tend to score high, the untapped circle low, others vary."""
@@ -236,7 +263,8 @@ def main() -> None:
         "customers": book.customers(),
         "payme_transfers": book.numbered_payme_rows(),
         "card_transactions": book.numbered_card_rows(),
-        "households": book.households(),
+        "customer_locations": book.customer_locations(),
+        "merchant_locations": book.merchant_locations(),
         "survey": book.survey(),
     }
 

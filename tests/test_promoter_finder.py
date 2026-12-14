@@ -122,7 +122,14 @@ def test_describe_input_format_saves_a_template_per_dataset(context: ToolContext
     result = promoter_tools.describe_input_format(context)
 
     names = [item["file_name"] for item in result["datasets"]]
-    assert names == ["customers.csv", "payme_transfers.csv", "card_transactions.csv", "households.csv", "survey.csv"]
+    assert names == [
+        "customers.csv",
+        "payme_transfers.csv",
+        "card_transactions.csv",
+        "customer_locations.csv",
+        "merchant_locations.csv",
+        "survey.csv",
+    ]
     payme = result["datasets"][1]
     rows = list(csv.reader(_artifact(context, payme["template_url"]).splitlines()))
     assert rows[0] == ["txn_id", "sender_id", "receiver_id", "amount", "timestamp"]
@@ -137,7 +144,7 @@ def test_analysis_tools_build_the_graph_on_first_use(context: ToolContext) -> No
     explained = promoter_tools.explain_customer_promoter_score(context, leader)
     inspected = promoter_tools.inspect_promoter_graph(context, leader, view="ego")
 
-    assert [row["customer_id"] for row in found["promoters"]] == ["C0033", "C0025", "C0009"]
+    assert [row["customer_id"] for row in found["promoters"]] == ["C0033", "C0009", "C0025"]
     assert explained["detail"]["customer"]["promoter_score"] == found["promoters"][0]["promoter_score"]
     assert explained["detail"]["reach"]["1_hop"]["customers"] > 0
     assert "C0033" in _artifact(context, inspected["view_url"])
@@ -211,7 +218,7 @@ def test_shortlist_save_replace_and_list_round_trip(context: ToolContext) -> Non
     assert listed["dinner hosts"]["reason"] == "Referral pilot"
     assert listed["untapped"]["count"] == 1
     assert _artifact(context, second["csv_url"]) == (
-        "id,promoter_score,community,reason\nC0001,0.8065,COMM-01,Referral pilot\n"
+        "id,promoter_score,community,reason\nC0001,0.8645,COMM-01,Referral pilot\n"
     )
 
 
@@ -224,12 +231,12 @@ def test_shortlist_with_an_unknown_id_saves_nothing(context: ToolContext) -> Non
 
 
 def test_compare_layers_combined_matches_the_promoter_ranking(context: ToolContext) -> None:
-    """The combined layer reproduces find_promoters; overlaps cover the three pairs."""
+    """The combined layer reproduces find_promoters; overlaps cover every layer pair."""
     layers = promoter_tools.compare_layers(context, top_n=5)
     promoters = promoter_tools.find_promoters(context, top_n=5, min_quality=0.0)["promoters"]
 
     assert layers["top"]["combined"] == [row["customer_id"] for row in promoters]
-    assert set(layers["jaccard_overlap"]) == {"card vs payme", "card vs combined", "payme vs combined"}
+    assert set(layers["top"]) == {"card", "payme", "geo", "combined"}
     assert all(len(ids) == 5 for ids in layers["top"].values())
     # Two lists of 5 sharing k customers have 10 - k customers in either list.
     for pair, shared in layers["shared_in_top_n"].items():

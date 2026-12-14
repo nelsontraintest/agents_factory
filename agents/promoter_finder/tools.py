@@ -297,9 +297,10 @@ def find_bill_split_hosts(
 def compare_layers(tool_context: ToolContext, top_n: int = 10) -> dict[str, Any]:
     """Compare promoter rankings built from card ties only, PayMe only, and all combined.
 
-    The card layer uses shared merchants and households. Returns the top N per layer,
-    how many customers each pair of top-N lists shares, their Jaccard overlap (shared
-    customers / customers in either list, 0 to 1), and customers top N in one layer only.
+    The card layer uses shared merchants and shared spend areas. The geo layer uses
+    SAME_DISTRICT home-area ties. Returns the top N per layer, how many customers each
+    pair of top-N lists shares, their Jaccard overlap (shared / either, 0 to 1), and
+    customers top N in one layer only.
     """
     limit = _clamp_top_n(top_n)
     graph = _load_graph(tool_context)

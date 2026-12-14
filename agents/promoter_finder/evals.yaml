@@ -6,14 +6,14 @@
 # Playground, or by calling build_graph(source="sample") from Python.
 #
 # Expected values, printed by calling the tools on that graph (not worked out by hand):
-#   top promoter C0033 (0.9962); C0025 scores 0.841; find_promoters(top_n=10) returns
-#   the 6 Promoters, average 0.8043
-#   compare_centralities(10): C0025 and C0029 are in the top 10 on 7 of 7 measures
-#   detect_communities(louvain): 6 communities, untapped circle COMM-06, modularity 0.7324
-#   predict_relationships(): top pair C0017-C0024 (Adamic-Adar 3.8709), referral target C0024
-#   find_bill_split_hosts(6): top host C0017 with 6 bill splits and 7 distinct friends
-#   compare_layers(10): card vs payme top 10 share 5 customers, Jaccard overlap 0.3333
-#   describe_input_format(): customers, payme_transfers, card_transactions, households, survey
+#   top promoter C0033 (0.9962); C0025 scores 0.8965; find_promoters(top_n=10) returns
+#   the 6 Promoters, average 0.8422
+#   compare_centralities(10): C0025 and C0029= are in the top 10 on 7 of 7 measures
+#   detect_communities(louvain): 6 communities, untapped circle COMM-06, modularity 0.7591
+#   predict_relationships(): top pair C0018-X0005 (Adamic-Adar 1.3961)
+#   find_bill_split_hosts(6): top host C0017 with 6 bill splits
+#   compare_layers(10): card vs payme top 10 share 4 customers, Jaccard overlap 0.25
+#   describe_input_format(): customers, payme, card, customer_locations, merchant_locations, survey
 #
 # Each case runs in a new session. expect_tools must each be called at least once;
 # reply_contains must all appear in the reply (case-insensitive).
@@ -34,7 +34,7 @@ cases:
   - name: "explain one score"
     prompt: "Why does customer C0025 have a high promoter score?"
     expect_tools: [explain_customer_promoter_score]
-    reply_contains: ["0.84"]
+    reply_contains: ["0.89"]
 
   - name: "centrality agreement"
     prompt: "Compare the centrality measures. Which customers are in the top 10 on the most measures?"
@@ -49,7 +49,7 @@ cases:
   - name: "predicted tie"
     prompt: "Which two people are most likely to know each other but are not linked yet?"
     expect_tools: [predict_relationships]
-    reply_contains: ["C0017", "C0024"]
+    reply_contains: ["C0018", "X0005"]
 
   - name: "bill-split host"
     prompt: "Who hosts the most group meals that friends pay back over PayMe?"
@@ -59,9 +59,9 @@ cases:
   - name: "layer overlap"
     prompt: "How much do the card-only and PayMe-only top 10 Promoter lists overlap?"
     expect_tools: [compare_layers]
-    reply_contains: ["0.33"]
+    reply_contains: ["0.25"]
 
   - name: "average with the sandbox"
     prompt: "Use Python to compute the average promoter score of the top 10 Promoters."
     expect_tools: [find_promoters, run_python]
-    reply_contains: ["0.80"]
+    reply_contains: ["0.84"]

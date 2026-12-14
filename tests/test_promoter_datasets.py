@@ -14,7 +14,9 @@ CONFIG = load_yaml_file(PROJECT_ROOT / "agents/promoter_finder/config.yaml")
 SPECS = parse_dataset_specs(CONFIG["datasets"])
 SETTINGS = GraphSettings(
     shared_merchant_min=2,
-    household_weight=3.0,
+    shared_area_min=1,
+    district_weight=2.0,
+    max_district_members=12,
     random_seed=42,
     centrality_weight=0.6,
     quality_weight=0.4,
@@ -54,7 +56,7 @@ def test_each_issue_type_is_reported_with_examples(tmp_path: Path) -> None:
                 "T2,C9,M1,food,10,2026-09-01T11:00:00\n"
                 "T3,C2,M1,food,-5,2026-09-01T12:00:00\n"
             ),
-            "households.csv": "customer_id,household_id\n",
+            "customer_locations.csv": "customer_id,district_id\n",
         },
     )
 
@@ -67,7 +69,7 @@ def test_each_issue_type_is_reported_with_examples(tmp_path: Path) -> None:
         ("payme_transfers", "error", ("header: txn_id,sender_id,receiver_id,timestamp",)),
         ("card_transactions", "warning", ("C9",)),
         ("card_transactions", "warning", ("T3",)),
-        ("households", "warning", ()),
+        ("customer_locations", "warning", ()),
     }
     assert [row["txn_id"] for row in data.tables["card_transactions"]] == ["T1"]
     assert not data.ok
@@ -132,6 +134,73 @@ def test_card_spend_creates_merchants_and_shared_merchant_edges(tmp_path: Path) 
     shared = next(iter(built.graph.get_edge_data("C1", "C2").values()))
     assert (shared["edge_type"], shared["weight"]) == ("SHARED_MERCHANT", 2.0)
     assert built.scores["C1"]["card_txn_count"] == 2
+
+
+def test_geo_locations_create_district_and_area_edges(tmp_path: Path) -> None:
+    """Small districts link residents; shared merchant districts create SHARED_AREA."""
+    folder = _write(
+        tmp_path,
+        {
+            "customers.csv": CUSTOMERS + "C3,mass,1,1\n",
+            "card_transactions.csv": (
+                "txn_id,customer_id,merchant_id,mcc_category,amount,timestamp\n"
+                "T1,C1,M1,food,10,2026-09-01T10:00:00\n"
+                "T2,C2,M1,food,10,2026-09-01T11:00:00\n"
+                "T3,C3,M2,food,10,2026-09-01T12:00:00\n"
+            ),
+            "customer_locations.csv": (
+                "customer_id,district_id\nC1,D1\nC2,D1\nC3,D2\n"
+            ),
+            "merchant_locations.csv": "merchant_id,district_id\nM1,D1\nM2,D2\n",
+        },
+    )
+
+    built = build_promoter_graph(load_datasets(folder, SPECS), SETTINGS, "uploads")
+    edge_types = built.meta["edge_counts"]
+
+    assert built.scores["C1"]["district_id"] == "D1"
+    assert built.graph.nodes["M1"]["district_id"] == "D1"
+    assert edge_types["SAME_DISTRICT"] == 1
+    assert edge_types["SHARED_AREA"] == 1
+    assert next(iter(built.graph.get_edge_data("C1", "C2").values()))["edge_type"] in {
+        "SAME_DISTRICT",
+        "SHARED_AREA",
+        "SHARED_MERCHANT",
+    }
+
+
+def test_large_districts_skip_same_district_edges(tmp_path: Path) -> None:
+    """A district above max_district_members does not get all-pairs SAME_DISTRICT edges."""
+    customers = "customer_id,segment,product_count,digital_logins_30d\n" + "".join(
+        f"C{i},mass,1,1\n" for i in range(1, 5)
+    )
+    locations = "customer_id,district_id\n" + "".join(f"C{i},BIG\n" for i in range(1, 5))
+    folder = _write(
+        tmp_path,
+        {
+            "customers.csv": customers,
+            "payme_transfers.csv": (
+                "txn_id,sender_id,receiver_id,amount,timestamp\n"
+                "P1,C1,C2,10,2026-09-01T10:00:00\n"
+            ),
+            "customer_locations.csv": locations,
+        },
+    )
+    tight = GraphSettings(
+        shared_merchant_min=2,
+        shared_area_min=1,
+        district_weight=2.0,
+        max_district_members=3,
+        random_seed=42,
+        centrality_weight=0.6,
+        quality_weight=0.4,
+        promoter_threshold=0.62,
+    )
+
+    built = build_promoter_graph(load_datasets(folder, SPECS), tight, "uploads")
+
+    assert "SAME_DISTRICT" not in built.meta["edge_counts"]
+    assert any("max_district_members" in w["message"] for w in built.meta["warnings"])
 
 
 @pytest.mark.parametrize(

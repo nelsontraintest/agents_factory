@@ -45,16 +45,31 @@ datasets:
       - {name: "amount", kind: "float", required: true, description: "Amount in HKD, not negative", example: "860.00"}
       - {name: "timestamp", kind: "datetime", required: true, description: "Transaction time, ISO 8601", example: "2026-09-05T19:30:00"}
       - {name: "merchant_name", kind: "text", required: false, description: "Merchant display name", example: "Tai Hang Hotpot"}
-  households:
-    file_name: "households.csv"
-    description: "Which customers share a household. One row per member."
+  customer_locations:
+    file_name: "customer_locations.csv"
+    description: "Coarse home or registered location per customer. Use district codes, not street addresses. Pseudonymized IDs only."
     required: false
-    key: null
+    key: "customer_id"
     references: {customer_id: "customers.customer_id"}
-    creates: ["SAME_HOUSEHOLD friend-zone edges between members of the same household"]
+    creates: ["district_id on Customer nodes", "SAME_DISTRICT friend-zone edges inside small districts (see max_district_members)"]
     columns:
-      - {name: "customer_id", kind: "text", required: true, description: "Member's customer_id", example: "C0001"}
-      - {name: "household_id", kind: "text", required: true, description: "Household ID shared by its members", example: "H001"}
+      - {name: "customer_id", kind: "text", required: true, description: "Customer's customer_id", example: "C0001"}
+      - {name: "district_id", kind: "text", required: true, description: "Coarse area code, e.g. HK-TH for Tai Hang", example: "HK-TH"}
+      - {name: "building_id", kind: "text", required: false, description: "Optional building or estate code (stored, not edged yet)", example: "B12"}
+      - {name: "lat", kind: "float", required: false, description: "Optional latitude, preferably rounded", example: "22.2783"}
+      - {name: "lon", kind: "float", required: false, description: "Optional longitude, preferably rounded", example: "114.1920"}
+  merchant_locations:
+    file_name: "merchant_locations.csv"
+    description: "Coarse location of merchants from card_transactions.csv. Merchants without a row are ignored for area edges."
+    required: false
+    key: "merchant_id"
+    references: {}
+    creates: ["district_id on Merchant nodes", "SHARED_AREA friend-zone edges between customers who spend in the same districts"]
+    columns:
+      - {name: "merchant_id", kind: "text", required: true, description: "Merchant ID matching card_transactions.csv", example: "M001"}
+      - {name: "district_id", kind: "text", required: true, description: "Coarse area code of the merchant", example: "HK-TH"}
+      - {name: "lat", kind: "float", required: false, description: "Optional latitude, preferably rounded", example: "22.2780"}
+      - {name: "lon", kind: "float", required: false, description: "Optional longitude, preferably rounded", example: "114.1915"}
   survey:
     file_name: "survey.csv"
     description: "NPS answers from the customers who took the survey (0-10). Promoter = 9-10, Passive = 7-8, Detractor = 0-6."
@@ -68,7 +83,9 @@ datasets:
 
 graph:
   shared_merchant_min: 2        # Min shared merchants to create a SHARED_MERCHANT edge
-  household_weight: 3.0         # Tie strength of a SAME_HOUSEHOLD edge
+  shared_area_min: 1            # Min shared spend districts to create a SHARED_AREA edge
+  district_weight: 2.0          # Tie strength of a SAME_DISTRICT edge
+  max_district_members: 12      # Skip all-pairs SAME_DISTRICT when a district has more customers (avoids giant cliques)
   random_seed: 42               # Seed for community detection, so results repeat
 
 scoring:
@@ -92,7 +109,7 @@ communities:
 
 metric_notes:                   # One plain sentence per metric, returned with the results
   degree: "How many different people the customer is directly linked to."
-  strength: "The total strength of those links: transfers, shared merchants, and households."
+  strength: "The total strength of those links: transfers, shared merchants, shared spend areas, and small districts."
   pagerank: "How much money and ties flow toward the customer from other well-linked people."
   eigenvector: "Whether the customer's friends are themselves well connected."
   betweenness: "How often the customer sits on the shortest path between two other people, like a go-between."

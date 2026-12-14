@@ -145,9 +145,9 @@ These lab steps depend on Google Cloud services and have no local version in thi
 - **Banyan Research Librarian** (`banyan_research`): answers Asia economics questions
   from a local library of *Under the Banyan Tree* captions, with episode citations.
 - **Promoter Finder** (`promoter_finder`): builds a Friend-Zone graph from uploaded
-  PayMe and credit-card CSVs (or committed sample data) and finds likely promoters with
-  centralities, communities, predicted ties, trees, bill-split hosts, and layer
-  comparison; saves picked customers as shortlists.
+  PayMe, credit-card, and geo-district CSVs (or committed sample data) and finds likely
+  promoters with centralities, communities, predicted ties, trees, bill-split hosts, and
+  layer comparison; saves picked customers as shortlists.
 - **TMD Maturity Reminder** (`tmd_reminder`): a relationship manager's book of time
   deposits, upcoming maturities, and renewal scripts.
 
@@ -183,11 +183,12 @@ Optional daily sync with cron:
 ## Promoter Finder
 
 Ask the agent "What data should I upload?" to see the files it reads (`customers.csv`
-plus `payme_transfers.csv` and/or `card_transactions.csv`, optional `households.csv`
-and `survey.csv`) with template CSVs. Upload them, then ask it to build the graph; it
-reports any data issues with row numbers before building. Until you upload a
-`customers.csv`, it uses the sample data in `agents/promoter_finder/sample_data/`,
-which this command rewrites (seeded, same files every run):
+plus `payme_transfers.csv` and/or `card_transactions.csv`, optional
+`customer_locations.csv`, `merchant_locations.csv`, and `survey.csv`) with template
+CSVs. Upload them, then ask it to build the graph; it reports any data issues with
+row numbers before building. Until you upload a `customers.csv`, it uses the sample
+data in `agents/promoter_finder/sample_data/`, which this command rewrites (seeded,
+same files every run):
 
 ```bash
 .venv/bin/python -m agents.promoter_finder.make_sample_data

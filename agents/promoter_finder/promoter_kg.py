@@ -20,11 +20,12 @@ from agents.promoter_finder.promoter_metrics import (
 FRIEND_LAYER = "friend_zone"
 FRIEND_NODE_TYPES = ("Customer", "External")
 # These relationships have no direction, so they are stored once per pair.
-SYMMETRIC_EDGE_TYPES = ("SHARED_MERCHANT", "SAME_HOUSEHOLD")
+SYMMETRIC_EDGE_TYPES = ("SHARED_MERCHANT", "SHARED_AREA", "SAME_DISTRICT")
 # Friend-zone edge types behind each ranking compared by compare_layers (None = all).
 RANKING_LAYERS: dict[str, tuple[str, ...] | None] = {
-    "card": ("SHARED_MERCHANT", "SAME_HOUSEHOLD"),
+    "card": ("SHARED_MERCHANT", "SHARED_AREA"),
     "payme": ("PAYME_TRANSFER",),
+    "geo": ("SAME_DISTRICT",),
     "combined": None,
 }
 
@@ -34,7 +35,9 @@ class GraphSettings:
     """Values from config.yaml that shape how the graph is built and scored."""
 
     shared_merchant_min: int
-    household_weight: float
+    shared_area_min: int
+    district_weight: float
+    max_district_members: int
     random_seed: int
     centrality_weight: float
     quality_weight: float
@@ -168,7 +171,15 @@ def build_promoter_graph(data: LoadedDatasets, settings: GraphSettings, source: 
     _add_payme_transfers(graph, data.tables.get("payme_transfers", []), notes)
     _add_card_spend(graph, data.tables.get("card_transactions", []))
     _add_shared_merchants(graph, settings.shared_merchant_min)
-    _add_households(graph, data.tables.get("households", []), settings.household_weight)
+    _apply_customer_locations(
+        graph,
+        data.tables.get("customer_locations", []),
+        settings.max_district_members,
+        settings.district_weight,
+        notes,
+    )
+    _apply_merchant_locations(graph, data.tables.get("merchant_locations", []), notes)
+    _add_shared_area(graph, settings.shared_area_min)
 
     # Step 2: Score every customer, then describe what was built.
     scores = score_customers(graph, settings, data.tables.get("survey", []))
@@ -221,6 +232,7 @@ def score_customers(
         rows[cid] = {
             "customer_id": cid,
             "segment": node["segment"],
+            "district_id": node.get("district_id"),
             **score,
             "card_txn_count": txn_count,
             "card_spend": round(spend, 2),
@@ -383,22 +395,90 @@ def _add_shared_merchants(graph: nx.MultiDiGraph, minimum: int) -> None:
                 graph.add_edge(left, right, edge_type="SHARED_MERCHANT", layer=FRIEND_LAYER, weight=float(shared))
 
 
-def _add_households(graph: nx.MultiDiGraph, rows: list[dict[str, Any]], weight: float) -> None:
-    """Link every pair of customers who share a household_id."""
-    members: dict[str, set[str]] = defaultdict(set)
+def _apply_customer_locations(
+    graph: nx.MultiDiGraph,
+    rows: list[dict[str, Any]],
+    max_members: int,
+    weight: float,
+    notes: list[str],
+) -> None:
+    """Attach district_id to customers; link pairs only inside small districts."""
+    members: dict[str, list[str]] = defaultdict(list)
     for row in rows:
-        members[row["household_id"]].add(row["customer_id"])
-    for household_id, people in sorted(members.items()):
-        ordered = sorted(people)
+        cid = row["customer_id"]
+        if cid not in graph:
+            continue
+        graph.nodes[cid]["district_id"] = row["district_id"]
+        if row.get("building_id") is not None:
+            graph.nodes[cid]["building_id"] = row["building_id"]
+        if row.get("lat") is not None:
+            graph.nodes[cid]["lat"] = row["lat"]
+        if row.get("lon") is not None:
+            graph.nodes[cid]["lon"] = row["lon"]
+        members[row["district_id"]].append(cid)
+
+    for district_id, people in sorted(members.items()):
+        ordered = sorted(set(people))
+        if len(ordered) > max_members:
+            notes.append(
+                f"District {district_id} has {len(ordered)} customers "
+                f"(over max_district_members={max_members}); skipped SAME_DISTRICT edges."
+            )
+            continue
         for index, left in enumerate(ordered):
             for right in ordered[index + 1 :]:
                 graph.add_edge(
                     left,
                     right,
-                    edge_type="SAME_HOUSEHOLD",
+                    edge_type="SAME_DISTRICT",
                     layer=FRIEND_LAYER,
                     weight=weight,
-                    household_id=household_id,
+                    district_id=district_id,
+                )
+
+
+def _apply_merchant_locations(
+    graph: nx.MultiDiGraph,
+    rows: list[dict[str, Any]],
+    notes: list[str],
+) -> None:
+    """Attach district_id to known merchants; skip IDs that are not in the card graph."""
+    unknown = 0
+    for row in rows:
+        merchant = row["merchant_id"]
+        if merchant not in graph or graph.nodes[merchant].get("node_type") != "Merchant":
+            unknown += 1
+            continue
+        graph.nodes[merchant]["district_id"] = row["district_id"]
+        if row.get("lat") is not None:
+            graph.nodes[merchant]["lat"] = row["lat"]
+        if row.get("lon") is not None:
+            graph.nodes[merchant]["lon"] = row["lon"]
+    if unknown:
+        notes.append(f"{unknown} merchant_locations rows named unknown merchants; skipped.")
+
+
+def _add_shared_area(graph: nx.MultiDiGraph, minimum: int) -> None:
+    """Link customers who spend in `minimum` or more of the same merchant districts."""
+    districts_of: dict[str, set[str]] = defaultdict(set)
+    for cid, merchant, data in graph.edges(data=True):
+        if data["edge_type"] != "SPENT_AT":
+            continue
+        district = graph.nodes[merchant].get("district_id")
+        if district:
+            districts_of[cid].add(district)
+    ordered = sorted(districts_of)
+    for index, left in enumerate(ordered):
+        for right in ordered[index + 1 :]:
+            shared = districts_of[left] & districts_of[right]
+            if len(shared) >= minimum:
+                graph.add_edge(
+                    left,
+                    right,
+                    edge_type="SHARED_AREA",
+                    layer=FRIEND_LAYER,
+                    weight=float(len(shared)),
+                    shared_districts=len(shared),
                 )
 
 
